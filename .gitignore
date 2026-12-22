@@ -1,8 +1,48 @@
-/target
-Cargo.lock
+# Rust build outputs
+/target/
+/dist/
+/release/
+/artifacts/
+
+# Downloadable binaries and installers (publish these as GitHub Release assets)
+*.exe
+*.msi
+*.msix
+*.appx
+*.dmg
+*.pkg
+*.AppImage
+*.deb
+*.rpm
+*.zip
+*.7z
+
+# Local application data
 *.db
 *.db-shm
 *.db-wal
 *.log
+
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Editor and operating-system files
+.idea/
+.vscode/
+*.swp
+*.swo
 .DS_Store
 Thumbs.db
+Desktop.ini
+
+# Personal / promotional material kept outside the source repository
+/LINKEDIN_POST.md
+/PRIVATE*.md
+/NOTES*.md
