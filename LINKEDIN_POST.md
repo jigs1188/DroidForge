@@ -1,25 +1,30 @@
-Introducing DroidForge — an open-source, lightweight alternative to Android Studio, built in Rust.
+# Introducing DroidForge
 
-After feeling the weight of Android Studio's multi-GB install and slow startup, I decided to build something different: a modular, fast, transparent Android development environment that gets out of your way.
+I'm building **DroidForge**, an open-source Android development environment written in Rust and powered by GPUI.
 
-🔧 What's inside DroidForge:
-• Device & ADB management — install APKs, launch apps, screenshots, push/pull, TCP connect
-• Gradle builds — assembleDebug, assembleRelease, bundleRelease, clean, test with cancellation
-• Logcat streaming — live threadtime logs, severity filters, crash/ANR detection, export
-• Live Studio — scrcpy device mirroring in separate native windows
-• Code editor — Kotlin, Java, XML, JSON, TOML, Gradle with undo/redo and dirty tracking
-• Integrated PTY terminal — cross-platform interactive shell
-• AI Assistant — OpenAI-compatible, Gemini, Anthropic, and local Ollama with secret redaction
-• SQLite persistence — stores only secret references, never plaintext keys
+The idea is to bring everyday Android workflows—projects, builds, devices, logs, terminal and AI assistance—into a focused native desktop workspace.
 
-🛠 Tech stack: Rust + GPUI 0.3.0 + Tokio + SQLite + portable-pty + reqwest + tracing
+## What's inside
 
-📦 Single binary. No 5 GB install. No Android Studio required.
+- **Android devices & ADB** — discover connected devices and run common install, launch and file-transfer workflows.
+- **Gradle builds** — inspect Android projects, run Gradle Wrapper tasks, stream build output and locate generated APK/AAB artifacts.
+- **SDK discovery** — find Android SDK components, platform-tools, JDK and related tooling.
+- **Logcat** — stream and filter logs, with crash/ANR-oriented diagnostics and export support.
+- **scrcpy integration** — manage official scrcpy mirroring sessions in a separate native window.
+- **Source editor** — multi-tab editing for Kotlin, Java, XML, JSON, TOML and Gradle files.
+- **Integrated terminal** — PTY-backed shell sessions.
+- **AI assistant** — provider clients for OpenAI-compatible APIs, Gemini, Anthropic and local Ollama, with credential and consent safeguards.
+- **Native architecture** — 14 Rust crates, GPUI desktop UI, Tokio services and SQLite persistence.
 
-🖥️ Windows launch via Start Menu/Desktop shortcut — runs detached from terminal, so closing your shell won't kill the app.
+## Under the hood
 
-🔗 Open source on GitHub: https://github.com/your-org/droidforge
+Rust · GPUI 0.3.0 · Tokio · SQLite · ADB · Gradle · portable-pty · reqwest
 
-If you're tired of Android Studio's heaviness and want a fast, hackable Android dev tool, give DroidForge a try. Contributions welcome!
+DroidForge is currently at **0.1.0** and is under active development. The project needs continued UI polish, cross-platform validation and real-device testing before it can claim stable-release status. Android SDK/JDK and optional tools such as scrcpy and Ollama are installed separately.
 
-#Rust #AndroidDevelopment #OpenSource #AndroidStudioAlternative #DeveloperTools #scrcpy #ADB #Gradle #BuildInPublic
+I'm sharing the work in progress and would value feedback from Android developers, Rust engineers and people interested in desktop developer tooling.
+
+**Repository:** https://github.com/jigs1188/DroidForge  
+**Issues and ideas:** https://github.com/jigs1188/DroidForge/issues
+
+#Rust #AndroidDevelopment #OpenSource #GPUI #DeveloperTools #ADB #Gradle #BuildInPublic
