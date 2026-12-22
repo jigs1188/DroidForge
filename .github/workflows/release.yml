@@ -83,11 +83,12 @@ jobs:
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
-          $source = Resolve-Path 'target\x86_64-pc-windows-msvc\release'
+          $source = (Resolve-Path 'target\x86_64-pc-windows-msvc\release').Path
+          $icon = (Resolve-Path 'crates\droidforge-app\icon.ico').Path
           $output = Join-Path $PWD 'dist\windows'
           New-Item -ItemType Directory -Force -Path $output | Out-Null
           $version = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}'.TrimStart('v') } else { '0.1.0' }
-          & $iscc "/DSourceDir=$source" "/DOutputDir=$output" "/DAppVersion=$version" 'packaging\windows\droidforge.iss'
+          & $iscc "/DSourceDir=$source" "/DOutputDir=$output" "/DAppVersion=$version" "/DAppIcon=$icon" 'packaging\windows\droidforge.iss'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows installer
