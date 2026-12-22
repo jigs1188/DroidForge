@@ -1,8 +1,13 @@
 # Installation and Build Guide
 
-This guide covers building DroidForge from source and installing the external tools needed for Android development.
+This guide gives the common setup and source-build steps. For platform-specific downloadable builds, follow the dedicated guides:
 
-DroidForge is currently version 0.1.0. The repository's release workflow builds platform binaries; it does not yet generate signed native installers.
+- [Windows](installation-windows.md) — portable `.exe` download and setup.
+- [Linux](installation-linux.md) — runtime libraries, portable binary and Android SDK setup.
+- [macOS](installation-macos.md) — Apple Silicon/Intel builds and Android SDK setup.
+- [Binary size and performance](performance.md) — verified executable metadata and startup benchmark procedure.
+
+DroidForge is currently version 0.1.0. Version-tagged releases publish portable binaries after cross-platform CI passes; native MSI, AppImage/DEB and DMG installers are not generated yet.
 
 ## 1. Prerequisites
 
@@ -53,7 +58,7 @@ Set environment variables where needed.
 
 ```powershell
 $env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
-$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-17"
+$env:JAVA_HOME = "C:\Path\To\Your\JDK"
 $env:Path += ";$env:ANDROID_SDK_ROOT\platform-tools"
 ```
 
@@ -98,18 +103,27 @@ cargo run -p droidforge-app
 Cargo package name: `droidforge-app`  
 Executable target: `droidforge`
 
-## 5. CI release binaries
+## 5. Publishing and downloading release binaries
 
-The workflow `.github/workflows/release.yml` defines:
+The GitHub Actions workflow builds four portable binaries:
 
-| Platform | Rust target | Artifact name |
-|---|---|---|
-| Linux x64 | `x86_64-unknown-linux-gnu` | `droidforge-linux-x64` |
-| Windows x64 | `x86_64-pc-windows-msvc` | `droidforge-windows-x64` |
-| macOS ARM64 | `aarch64-apple-darwin` | `droidforge-macos-arm64` |
-| macOS x64 | `x86_64-apple-darwin` | `droidforge-macos-x64` |
+| Platform | Artifact name |
+|---|---|
+| Linux x64 | `droidforge-linux-x64` |
+| Windows x64 | `droidforge-windows-x64.exe` |
+| macOS ARM64 | `droidforge-macos-arm64` |
+| macOS x64 | `droidforge-macos-x64` |
 
-These names refer to workflow artifacts containing compiled binaries, not MSI, AppImage, DEB or DMG installers. Confirm the relevant workflow run succeeded before downloading an artifact.
+After reviewing CI on `main`, create and push a version tag to trigger a public release:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The `publish-release` job runs only after all four platform jobs pass. It attaches the binaries and `SHA256SUMS.txt` to the GitHub Release. If that tag already exists, choose the next unused version tag instead.
+
+These are portable executables, not native installers. Verify the checksum after downloading.
 
 ## 6. First launch
 
