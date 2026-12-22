@@ -1,175 +1,177 @@
 # DroidForge
 
-**A lightweight, open-source alternative to Android Studio** — built in Rust with GPUI 0.3.0.
+**A lightweight, native Android development environment built with Rust and GPUI.**
 
-DroidForge is a modular, cross-platform Android development environment. It gives you device management, ADB, Gradle builds, logcat streaming, scrcpy mirroring, a code editor, integrated terminal, and AI assistant — without the heavyweight overhead of Android Studio.
+DroidForge brings common Android development workflows into one desktop application: Android SDK and device discovery, Gradle builds, APK deployment, Logcat, scrcpy mirroring, a source editor, an integrated terminal, and an AI assistant.
 
----
+It is an actively developed **0.1.0** project. The repository includes application and service code, but platform packaging, hardware coverage, and parts of the editor/IDE experience are still evolving. Read the status and verification notes below before treating it as a production replacement for Android Studio.
 
-## Why DroidForge?
-
-| | DroidForge | Android Studio |
-|---|---|---|
-| **Language** | Rust | Java/Kotlin |
-| **Footprint** | Lightweight | Heavy |
-| **Install size** | Single binary | Several GB |
-| **Startup** | Fast | Slow |
-| **Open source** | Yes | Proprietary |
-| **Modular crates** | Yes | No |
-
-DroidForge is designed for developers who want a fast, scriptable, and transparent Android toolchain — no 5 GB install required.
-
----
+<p align="center"><strong>Rust · GPUI 0.3 · Tokio · SQLite · ADB · Gradle</strong></p>
 
 ## Features
 
-- **Devices & ADB** — Device discovery, `adb devices -l` parsing, `getprop` enrichment, APK/AAB install, app launch, screenshot, push/pull, TCP connect, Mock ADB mode.
-- **Gradle Builds** — Project parsing (`applicationId`, SDK versions, modules), `gradlew` execution (`assembleDebug`, `assembleRelease`, `bundleRelease`, `clean`, `test`), cancellation, artifact discovery.
-- **Logcat** — Live `threadtime` streaming, pause/resume, severity filters, crash/ANR detection, native export.
-- **Live Studio** — Official `scrcpy` discovery, separate native window mirroring per device, clean process lifecycle.
-- **Code Editor** — Multi-tab syntax-highlighted viewer/editor for Kotlin, Java, XML, JSON, TOML, Gradle; undo/redo, dirty indicators, native file picker.
-- **Integrated Terminal** — Cross-platform PTY-backed shell (`powershell.exe` on Windows, `$SHELL` on Linux/macOS).
-- **AI Assistant** — OpenAI-compatible, Gemini, Anthropic, and local Ollama support with secret redaction and remote-consent enforcement.
-- **Persistence** — SQLite with versioned migrations; stores only `secret_ref` identifiers, never plaintext API keys.
-- **Themes** — Dark/Light modes with compact UI option.
+| Area | Current scope |
+|---|---|
+| Android devices | ADB executable discovery, device listing/parsing, property enrichment, and common device actions through the ADB service layer. |
+| Projects & Gradle | Android Gradle project inspection, wrapper task execution, build cancellation, output parsing, and APK/AAB artifact discovery. |
+| SDK environment | Android SDK, platform-tools, build-tools, JDK, Gradle and emulator-related environment discovery. |
+| Logcat | threadtime parsing, bounded buffering, filtering, stream controls, and crash/ANR detection. |
+| Screen mirroring | Discovery and lifecycle management for the official scrcpy executable. Mirroring runs in its own native window. |
+| Source editor | Multi-tab source editing/viewing for Kotlin, Java, XML, JSON, TOML and Gradle files, with syntax coloring and common editing operations. |
+| Integrated terminal | PTY-backed shell sessions using PowerShell on Windows and the configured shell on Unix-like systems. |
+| AI assistant | Provider integrations for OpenAI-compatible APIs, Gemini, Anthropic and Ollama, with credential references, redaction and remote-consent checks. |
+| Persistence | SQLite-backed application data with versioned migrations; API secrets are delegated to the OS credential store rather than stored as plaintext in SQLite. |
+| Desktop UI | Native Rust/GPUI application with dark/light theme support and IDE-oriented views. |
 
----
+Feature availability and completeness can vary by platform. A provider appearing in the application does not guarantee that an account is configured or its API is reachable; configure credentials and test the connection before use.
 
-## Tech Stack
+## Project status
 
-- **Rust** stable (`rust-toolchain.toml`, MSRV 1.95+)
-- **GPUI** (`gpui` + `gpui_platform` pinned to `=0.3.0`)
-- **Tokio** async runtime
-- **SQLite** via `rusqlite` (bundled)
-- **OS Keyring** via `keyring`
-- **Native Dialogs** via `rfd`
-- **PTY Terminal** via `portable-pty`
-- **HTTP** via `reqwest`, **Logging** via `tracing`
+DroidForge is currently version **0.1.0**. It is suitable for evaluation and development, not yet advertised as a stable 1.0 release.
 
----
+Known verification boundaries:
 
-## Quick Start
+- Check the Actions tab for the latest commit's CI status; a workflow definition alone does not prove that CI passed.
+- Real Android hardware acceptance is separate from unit tests and mock-backed tests.
+- scrcpy must be installed separately for mirroring.
+- Android SDK, platform-tools, build-tools and a JDK are external prerequisites for Android builds.
+- The release workflow defines binary artifacts; it does not currently generate native MSI, AppImage/DEB or DMG installers.
+- Some advanced IDE capabilities and native editor interactions may be incomplete.
 
-### Prerequisites
+Please report reproducible problems with operating system, tool versions and relevant logs.
 
-- **Rust** (stable, 1.95+)
-- **Android SDK** (platform-tools, build-tools, platform-34)
-- **JDK 17+** (Eclipse Temurin recommended)
-- **scrcpy** (for Live Studio mirroring)
+## Requirements
 
-### Build
+### To build DroidForge
+
+- Rust stable toolchain (workspace declares Rust 1.95 as its minimum).
+- Platform build dependencies required by GPUI.
+- A supported desktop environment/window system.
+
+### To use Android development features
+
+Install separately:
+
+- Android SDK.
+- Android SDK Platform-Tools (`adb`).
+- Android SDK Build-Tools and the platform required by your project.
+- JDK 17 or newer, subject to the Android Gradle Plugin version used by the project.
+- A Gradle Wrapper in the Android project (`gradlew` / `gradlew.bat`).
+
+Optional:
+
+- [scrcpy](https://github.com/Genymobile/scrcpy) for device mirroring.
+- [Ollama](https://ollama.com) for local model inference.
+
+Set `ANDROID_SDK_ROOT` (or `ANDROID_HOME`) and `JAVA_HOME` where automatic discovery cannot find the installations.
+
+## Build from source
 
 ```bash
-git clone https://github.com/your-org/droidforge.git
-cd droidforge
+git clone https://github.com/jigs1188/DroidForge.git
+cd DroidForge
+
+cargo fmt --all -- --check
+cargo check --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+
 cargo build --release -p droidforge-app
-```
-
-### Run
-
-```bash
 cargo run -p droidforge-app
 ```
 
-Or install the binary:
+The Cargo package is `droidforge-app`; the executable target is `droidforge`.
 
-```bash
-cargo install --path crates/droidforge-app
-```
+For OS-specific dependencies and Android setup, see [Installation](docs/installation.md).
 
-### One-Click Launch (Windows)
+## First Android device workflow
 
-After installing, use the **DroidForge** shortcut on your Start Menu or Desktop. It launches as a detached GUI process — closing your terminal won't close DroidForge.
+1. Install Android SDK Platform-Tools and confirm `adb version` works.
+2. Enable Developer Options and USB debugging on the phone.
+3. Connect the device and accept its RSA authorization prompt.
+4. Launch DroidForge and refresh the device list.
+5. Open an Android Gradle project containing its Gradle Wrapper.
+6. Select a build variant and run the appropriate Gradle build.
+7. Install and launch the generated APK on the selected device.
+8. Open Logcat to inspect runtime output.
+9. Optionally start a scrcpy session.
 
-From PowerShell, launch detached:
-```powershell
-Start-Process droidforge
-```
+See the [manual hardware test checklist](docs/manual-testing.md).
 
----
+## AI providers and credential handling
 
-## Project Structure
+The AI layer includes integrations for OpenAI-compatible APIs, Google Gemini, Anthropic and Ollama. Remote providers require their respective credentials and network access. Ollama requires a running local server and an installed model.
 
-```
-droidforge/
-├── crates/
-│   ├── droidforge-app/          # GPUI desktop shell, editor, views
-│   ├── droidforge-adb/          # ADB protocol & device management
-│   ├── droidforge-devices/      # Device discovery & enrichment
-│   ├── droidforge-build/        # Gradle build orchestration
-│   ├── droidforge-logcat/       # Logcat streaming & parsing
-│   ├── droidforge-streaming/    # scrcpy mirroring sessions
-│   ├── droidforge-ai/           # AI assistant providers
-│   ├── droidforge-persistence/  # SQLite database layer
-│   ├── droidforge-process/      # PTY terminal & process spawning
-│   ├── droidforge-projects/     # Gradle project parsing
-│   ├── droidforge-core/         # Core types & commands
-│   ├── droidforge-domain/       # Domain models
-│   ├── droidforge-util/         # Shared utilities
-│   └── droidforge-sdk/          # SDK/JDK/Gradle discovery
-├── docs/
-│   ├── installation.md          # SDK/JDK/scrcpy setup
-│   ├── manual-testing.md        # Physical device checklist
-│   ├── troubleshooting.md       # Common errors
-│   ├── architecture.md          # Crate boundaries
-│   └── development.md           # Contributing guide
-├── packaging/
-├── Cargo.toml
-├── rust-toolchain.toml
-└── README.md
-```
+SQLite stores secret references; secret values are handled by the OS credential-store abstraction. Remote diagnostic or source context must pass the application's consent policy before transmission. Never commit API keys, tokens or credential exports.
 
----
+## Workspace architecture
+
+DroidForge is organized as a 14-crate Cargo workspace:
+
+| Crate | Responsibility |
+|---|---|
+| droidforge-app | GPUI desktop application, application state, editor and views |
+| droidforge-core | Application orchestration, command/event handling and service coordination |
+| droidforge-domain | Shared domain models, commands, events and settings |
+| droidforge-adb | ADB client abstraction, executable integration and parsers |
+| droidforge-devices | Device discovery, enrichment and device management |
+| droidforge-build | Gradle task execution planning, process lifecycle and artifact handling |
+| droidforge-sdk | Android SDK/JDK/Gradle environment discovery |
+| droidforge-projects | Android Gradle project inspection and project registry |
+| droidforge-logcat | Logcat parsing, filtering and bounded buffers |
+| droidforge-streaming | scrcpy discovery and managed sessions |
+| droidforge-ai | AI provider clients, consent checks and diagnostic prompts |
+| droidforge-persistence | SQLite migrations and secret-store abstraction |
+| droidforge-process | Process execution and PTY terminal management |
+| droidforge-util | Shared cross-platform utilities |
+
+See [Architecture](docs/architecture.md) for data flow and crate boundaries.
 
 ## Documentation
 
-- [`docs/installation.md`](docs/installation.md) — OS dependencies, Android SDK, JDK, scrcpy setup, release builds
-- [`docs/manual-testing.md`](docs/manual-testing.md) — Physical Android device acceptance checklist
-- [`docs/troubleshooting.md`](docs/troubleshooting.md) — ADB, keyring, PTY, AI provider errors
-- [`docs/architecture.md`](docs/architecture.md) — Crate boundaries and design rules
-- [`docs/development.md`](docs/development.md) — How to contribute
+- [Installation and build guide](docs/installation.md)
+- [Architecture and data flow](docs/architecture.md)
+- [Development and contribution guide](docs/development.md)
+- [Manual Android hardware testing](docs/manual-testing.md)
+- [Troubleshooting](docs/troubleshooting.md)
 
----
+## CI
 
-## Verification
+The GitHub Actions workflow in `.github/workflows/release.yml` defines formatting, workspace checks, Clippy, tests and release builds for Windows x64, Linux x64, macOS ARM64 and macOS x64.
 
-```bash
-cargo fmt --all -- --check
-cargo check --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+It uploads platform-specific release **binaries**. It does not currently produce signed installers or guarantee that Android hardware workflows pass.
 
----
+Check the [Actions tab](https://github.com/jigs1188/DroidForge/actions) for the latest run.
 
 ## Contributing
 
-DroidForge is open source and community-driven. We welcome contributions — bug reports, feature requests, documentation improvements, and pull requests.
+Bug reports, device compatibility fixes, UI improvements, tests, documentation and platform support are welcome.
 
-1. Fork the repo
-2. Create a feature branch (`git checkout -b feature/your-feature`)
-3. Commit your changes (`git commit -m 'Add your feature'`)
-4. Push to the branch (`git push origin feature/your-feature`)
-5. Open a Pull Request
+1. Fork the repository.
+2. Create a focused branch: `git checkout -b feat/short-description`.
+3. Make the change and add or update tests.
+4. Run formatting, checks, tests and Clippy.
+5. Commit with a descriptive message.
+6. Open a pull request with implementation details, test evidence and platform limitations.
 
-Please read [`docs/development.md`](docs/development.md) for our coding standards and crate-boundary rules.
-
----
+Read [Development](docs/development.md) before changing crate boundaries, process execution or credential handling.
 
 ## License
 
-MIT License. See [`LICENSE`](LICENSE) for details.
-
----
+The workspace declares `MIT OR Apache-2.0` in Cargo metadata. Ensure the corresponding license texts are present before distributing the project under those terms.
 
 ## Roadmap
 
-- [ ] Stable v1.0 release
-- [ ] Linux & macOS packaged builds
-- [ ] AVD emulator management
-- [ ] Plugin system
-- [ ] Cloud sync for projects & AI settings
+- [ ] Complete end-to-end Android hardware acceptance on Windows, Linux and macOS.
+- [ ] Finish native editor input, IME and mouse-selection ergonomics.
+- [ ] Complete provider configuration and connection-testing UX for all AI backends.
+- [ ] Produce native installer packages and application bundles.
+- [ ] Improve emulator/AVD management.
+- [ ] Expand accessibility, keyboard navigation and UI automation tests.
+- [ ] Establish a stable 1.0 release process.
 
 ---
 
-**DroidForge** — Build Android apps without the bloat.
+**DroidForge** — Android development tools in a focused native workspace.
+
+[Source code](https://github.com/jigs1188/DroidForge) · [Issues](https://github.com/jigs1188/DroidForge/issues) · [Actions](https://github.com/jigs1188/DroidForge/actions)
