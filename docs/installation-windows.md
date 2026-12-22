@@ -1,22 +1,31 @@
 # Windows Installation Guide
 
-This guide covers the portable Windows x64 build and building DroidForge from source.
+This guide covers the Windows x64 installer, portable executable and source build.
 
-## Option A: Download the Windows build
+## Option A: Install using the setup executable
 
 After a tagged GitHub Release has been published, download:
 
-[Download DroidForge for Windows x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe)
+[Download DroidForge Setup for Windows x64](https://github.com/jigs1188/DroidForge/releases/latest/download/DroidForge-Setup-x64.exe)
 
-The download is a **portable executable**, not an MSI installer. It does not create Start Menu entries or install Android SDK components.
+Run `DroidForge-Setup-x64.exe`. The Inno Setup installer:
 
-1. Download `droidforge-windows-x64.exe` from the latest release.
-2. Save it in a folder you control, for example `%LOCALAPPDATA%\Programs\DroidForge\`.
-3. Run the executable. You can create a desktop shortcut manually if desired.
-4. If Windows reports a missing `VCRUNTIME140.dll`, install the Microsoft Visual C++ 2015–2022 Redistributable (x64) from Microsoft's [official download page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
-5. Open Setup Check / SDK Manager and configure the Android toolchain.
+- Installs per-user under `%LOCALAPPDATA%\Programs\DroidForge` (no administrator rights required).
+- Adds a DroidForge Start Menu shortcut.
+- Offers an optional desktop shortcut.
+- Provides an uninstaller through Windows Settings / Installed Apps.
 
-Only download release binaries from the official repository. Unsigned builds may trigger a Windows security warning; verify the release source and checksum before running them.
+The installer bundles the application executable but does **not** install Android SDK, JDK, scrcpy or Ollama. Configure those separately using Setup Check / SDK Manager.
+
+## Option B: Portable executable
+
+[Download the portable Windows x64 executable](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe)
+
+Save `droidforge-windows-x64.exe` in a folder you control and run it directly. It does not create shortcuts or an uninstall entry.
+
+The executable supplied for this audit is 19,590,144 bytes (18.68 MiB), Windows x64 PE32+. Static inspection found that this sample is unsigned and uses the Windows console subsystem. The release pipeline rebuilds binaries from source, so the published file may have different metadata and hash.
+
+If Windows reports a missing `VCRUNTIME140.dll`, install the Microsoft Visual C++ 2015–2022 Redistributable (x64) from Microsoft's [official download page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Only download binaries from the official repository and verify the release checksum.
 
 ## Android development prerequisites
 
@@ -41,7 +50,7 @@ java -version
 
 Enable Developer Options and USB debugging on your Android phone. Connect it over USB, unlock it and accept the RSA authorization prompt.
 
-## Option B: Build from source
+## Build from source
 
 Install Rust stable, Visual Studio Build Tools with the Desktop development with C++ workload, and a Windows SDK.
 
@@ -55,14 +64,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo build --release -p droidforge-app
 ```
 
-Run the development build:
+Run the development build with `cargo run -p droidforge-app`.
 
-```powershell
-cargo run -p droidforge-app
-```
+## Startup benchmark
 
-## Supplied executable
-
-The executable supplied for this repository audit is 19,590,144 bytes (18.68 MiB), Windows x64 PE32+. It is an executable, not an installer. Static inspection found that it is unsigned and uses the Windows console subsystem.
-
-That file was inspected statically but could not be launched in this Linux audit environment. No startup-time or runtime-performance figure is claimed. Use the repository's Windows startup benchmark script to measure time to the visible DroidForge window on a real Windows machine.
+To measure time to the first visible DroidForge window, use [scripts/measure-startup.ps1](../scripts/measure-startup.ps1). See [Performance](performance.md) for the measurement definition and limitations.
