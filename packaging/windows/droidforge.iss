@@ -3,13 +3,13 @@
 #define AppVersion "0.1.0"
 #endif
 #ifndef SourceDir
-#define SourceDir "target\\x86_64-pc-windows-msvc\\release"
+#define SourceDir "target\x86_64-pc-windows-msvc\release"
 #endif
 #ifndef OutputDir
-#define OutputDir "dist\\windows"
+#define OutputDir "dist\windows"
 #endif
 #ifndef AppIcon
-#define AppIcon "crates\\droidforge-app\\icon.ico"
+#define AppIcon "crates\droidforge-app\icon.ico"
 #endif
 
 [Setup]
