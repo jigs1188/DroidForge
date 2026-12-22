@@ -35,10 +35,27 @@ Known verification boundaries:
 - Real Android hardware acceptance is separate from unit tests and mock-backed tests.
 - scrcpy must be installed separately for mirroring.
 - Android SDK, platform-tools, build-tools and a JDK are external prerequisites for Android builds.
-- The release workflow defines binary artifacts; it does not currently generate native MSI, AppImage/DEB or DMG installers.
+- Pushed version tags (`v*`) trigger CI and, only after all matrix checks pass, publish portable Windows/Linux/macOS binaries. Native MSI, AppImage/DEB and DMG installers are not generated yet.
 - Some advanced IDE capabilities and native editor interactions may be incomplete.
 
 Please report reproducible problems with operating system, tool versions and relevant logs.
+
+## Downloads
+
+There is no published tagged release yet. After the first version tag passes CI, these links will point to the generated portable builds:
+
+| Platform | Download |
+|---|---|
+| Windows x64 | [droidforge-windows-x64.exe](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe) |
+| Linux x64 | [droidforge-linux-x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-linux-x64) |
+| macOS Apple Silicon | [droidforge-macos-arm64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-arm64) |
+| macOS Intel | [droidforge-macos-x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-x64) |
+
+These are portable binaries, not installers. The release also includes a SHA-256 checksum file. See the [Windows](docs/installation-windows.md), [Linux](docs/installation-linux.md) and [macOS](docs/installation-macos.md) setup guides.
+
+**Windows binary footprint:** the executable supplied for this audit is 19,590,144 bytes (**18.68 MiB / 19.59 MB**), x86-64. It is a portable `.exe`, not an installer. It is unsigned and uses the Windows console subsystem. The automated release pipeline rebuilds binaries from the tagged source; its output may not be byte-for-byte identical to the supplied file.
+
+**Startup performance:** no verified startup-time figure is published yet. The audit environment cannot run Windows GUI executables. See [Binary Size and Performance](docs/performance.md) and use the included [Windows startup benchmark](scripts/measure-startup.ps1) to measure time to the first visible window.
 
 ## Requirements
 
@@ -141,7 +158,11 @@ See [Architecture](docs/architecture.md) for data flow and crate boundaries.
 
 ## Documentation
 
-- [Installation and build guide](docs/installation.md)
+- [General installation and build guide](docs/installation.md)
+- [Windows setup](docs/installation-windows.md)
+- [Linux setup](docs/installation-linux.md)
+- [macOS setup](docs/installation-macos.md)
+- [Binary size and performance](docs/performance.md)
 - [Architecture and data flow](docs/architecture.md)
 - [Development and contribution guide](docs/development.md)
 - [Manual Android hardware testing](docs/manual-testing.md)
@@ -149,9 +170,9 @@ See [Architecture](docs/architecture.md) for data flow and crate boundaries.
 
 ## CI
 
-The GitHub Actions workflow in `.github/workflows/release.yml` defines formatting, workspace checks, Clippy, tests and release builds for Windows x64, Linux x64, macOS ARM64 and macOS x64.
+The GitHub Actions workflow in `.github/workflows/release.yml` runs formatting, workspace checks, Clippy, tests and release builds for Windows x64, Linux x64, macOS ARM64 and macOS x64.
 
-It uploads platform-specific release **binaries**. It does not currently produce signed installers or guarantee that Android hardware workflows pass.
+Push a version tag (for example, `v0.1.0`) after reviewing CI. When all platform jobs pass, the release job publishes the four portable binaries plus `SHA256SUMS.txt` to a GitHub Release. It does not produce signed installers or guarantee that Android hardware workflows pass.
 
 Check the [Actions tab](https://github.com/jigs1188/DroidForge/actions) for the latest run.
 
