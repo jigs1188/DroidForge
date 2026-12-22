@@ -19,7 +19,7 @@ It is an actively developed **0.1.0** project. The repository includes applicati
 | Screen mirroring | Discovery and lifecycle management for the official scrcpy executable. Mirroring runs in its own native window. |
 | Source editor | Multi-tab source editing/viewing for Kotlin, Java, XML, JSON, TOML and Gradle files, with syntax coloring and common editing operations. |
 | Integrated terminal | PTY-backed shell sessions using PowerShell on Windows and the configured shell on Unix-like systems. |
-| AI assistant | Provider integrations for OpenAI-compatible APIs, Gemini, Anthropic and Ollama, with credential references, redaction and remote-consent checks. |
+| AI assistant | Provider integrations for OpenAI-compatible APIs, Gemini, Anthropic and Ollama, with provider management, credential references, connection tests, redaction and remote-consent checks. |
 | Persistence | SQLite-backed application data with versioned migrations; API secrets are delegated to the OS credential store rather than stored as plaintext in SQLite. |
 | Desktop UI | Native Rust/GPUI application with dark/light theme support and IDE-oriented views. |
 
@@ -100,9 +100,21 @@ See the [manual hardware test checklist](docs/manual-testing.md).
 
 ## AI providers and credential handling
 
-The AI layer includes integrations for OpenAI-compatible APIs, Google Gemini, Anthropic and Ollama. Remote providers require their respective credentials and network access. Ollama requires a running local server and an installed model.
+The AI Assistant includes a **Providers & API Keys** view. Open **AI Assistant → Providers & API Keys** to add or manage a provider. The Settings screen also contains an **AI Providers** section with a shortcut to provider configuration.
 
-SQLite stores secret references; secret values are handled by the OS credential-store abstraction. Remote diagnostic or source context must pass the application's consent policy before transmission. Never commit API keys, tokens or credential exports.
+Provider configuration in the current UI supports:
+
+- **OpenAI** — API key, model ID and optional base URL.
+- **Anthropic** — API key, model ID and optional base URL.
+- **Google Gemini** — API key, model ID and optional base URL.
+- **Ollama** — local server URL and installed-model discovery/refresh; no API key is required by default.
+- **OpenAI-compatible** — custom endpoint, model ID and optional API key.
+
+Saved providers can be edited, tested, selected as the default, cleared or deleted. Model IDs can be entered manually; suggested model presets are convenience values, not a guarantee that the model is available to your account.
+
+Remote providers require valid credentials and network access. Ollama requires a running local server and an installed model. Use **Test Connection** after saving or editing a provider to verify the configured endpoint and credentials.
+
+API key values are handled through the OS credential-store abstraction. SQLite stores secret references, not plaintext key values. Remote source code, build output or Logcat context must pass the application's consent policy before transmission. Never commit API keys, tokens or credential exports.
 
 ## Workspace architecture
 
@@ -164,7 +176,7 @@ The workspace declares `MIT OR Apache-2.0` in Cargo metadata. Ensure the corresp
 
 - [ ] Complete end-to-end Android hardware acceptance on Windows, Linux and macOS.
 - [ ] Finish native editor input, IME and mouse-selection ergonomics.
-- [ ] Complete provider configuration and connection-testing UX for all AI backends.
+- [ ] Validate provider setup and connection workflows against real accounts and local Ollama instances.
 - [ ] Produce native installer packages and application bundles.
 - [ ] Improve emulator/AVD management.
 - [ ] Expand accessibility, keyboard navigation and UI automation tests.
