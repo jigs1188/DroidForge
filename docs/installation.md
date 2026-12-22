@@ -2,12 +2,12 @@
 
 This guide gives the common setup and source-build steps. For platform-specific downloadable builds, follow the dedicated guides:
 
-- [Windows](installation-windows.md) — portable `.exe` download and setup.
+- [Windows](installation-windows.md) — Windows setup executable, portable binary and Android SDK setup.
 - [Linux](installation-linux.md) — runtime libraries, portable binary and Android SDK setup.
-- [macOS](installation-macos.md) — Apple Silicon/Intel builds and Android SDK setup.
+- [macOS](installation-macos.md) — Apple Silicon/Intel binaries and Android SDK setup.
 - [Binary size and performance](performance.md) — verified executable metadata and startup benchmark procedure.
 
-DroidForge is currently version 0.1.0. Version-tagged releases publish portable binaries after cross-platform CI passes; native MSI, AppImage/DEB and DMG installers are not generated yet.
+DroidForge is currently version 0.1.0. Version-tagged releases publish portable binaries after cross-platform CI passes. A per-user Windows setup executable is built by Inno Setup; MSI, AppImage/DEB and DMG packages are not generated yet.
 
 ## 1. Prerequisites
 
@@ -103,14 +103,15 @@ cargo run -p droidforge-app
 Cargo package name: `droidforge-app`  
 Executable target: `droidforge`
 
-## 5. Publishing and downloading release binaries
+## 5. Publishing and downloading releases
 
-The GitHub Actions workflow builds four portable binaries:
+The GitHub Actions workflow builds these assets:
 
-| Platform | Artifact name |
+| Platform | Release asset |
 |---|---|
+| Windows Setup | `DroidForge-Setup-x64.exe` |
+| Windows portable | `droidforge-windows-x64.exe` |
 | Linux x64 | `droidforge-linux-x64` |
-| Windows x64 | `droidforge-windows-x64.exe` |
 | macOS ARM64 | `droidforge-macos-arm64` |
 | macOS x64 | `droidforge-macos-x64` |
 
@@ -121,9 +122,9 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The `publish-release` job runs only after all four platform jobs pass. It attaches the binaries and `SHA256SUMS.txt` to the GitHub Release. If that tag already exists, choose the next unused version tag instead.
+The release job runs only after all four platform build/test jobs pass. It packages the Windows installer and attaches the assets plus `SHA256SUMS.txt` to the GitHub Release. If the tag already exists, choose the next unused version tag instead.
 
-These are portable executables, not native installers. Verify the checksum after downloading.
+Linux and macOS downloads are portable executables, not native installers. Verify the checksum after downloading.
 
 ## 6. First launch
 
@@ -138,4 +139,4 @@ See [Manual Testing](manual-testing.md) for the full device workflow.
 
 ## 7. Uninstalling
 
-For a source build, remove the cloned repository and any binary copied or installed manually. Application data and OS keyring entries may be stored separately; inspect the platform-specific application data directory and remove credentials through the application or OS credential manager before deleting those directories.
+For a Windows installer build, use Windows Settings → Apps → Installed Apps → DroidForge → Uninstall. For a portable or source build, remove the executable or cloned repository manually. Application data and OS keyring entries may be stored separately; remove credentials through the application or OS credential manager before deleting those directories.
