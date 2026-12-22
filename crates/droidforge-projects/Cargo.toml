@@ -1,0 +1,17 @@
+[package]
+name = "droidforge-projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+droidforge-domain.workspace = true
+droidforge-persistence.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true

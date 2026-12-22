@@ -1,0 +1,21 @@
+[package]
+name = "droidforge-devices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+droidforge-adb.workspace = true
+droidforge-domain.workspace = true
+droidforge-persistence.workspace = true
+thiserror.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

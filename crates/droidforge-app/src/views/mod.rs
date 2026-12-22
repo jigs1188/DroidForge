@@ -1,0 +1,12 @@
+pub mod ai_assistant;
+pub mod build;
+pub mod devices;
+pub mod inspector;
+pub mod live_studio;
+pub mod logcat;
+pub mod overview;
+pub mod projects;
+pub mod sdk;
+pub mod settings;
+pub mod setup;
+pub mod shell;
