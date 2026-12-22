@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=DroidForge
-Comment=Lightweight cross-platform Android IDE built with Rust and GPUI
-Exec=droidforge-app
+Comment=Native Android development environment built with Rust and GPUI
+Exec=droidforge
 Terminal=false
 Categories=Development;IDE;
-StartupWMClass=droidforge-app
+StartupWMClass=droidforge
