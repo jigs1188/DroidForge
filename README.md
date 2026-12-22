@@ -35,23 +35,27 @@ Known verification boundaries:
 - Real Android hardware acceptance is separate from unit tests and mock-backed tests.
 - scrcpy must be installed separately for mirroring.
 - Android SDK, platform-tools, build-tools and a JDK are external prerequisites for Android builds.
-- Pushed version tags (`v*`) trigger CI and, only after all matrix checks pass, publish portable Windows/Linux/macOS binaries. Native MSI, AppImage/DEB and DMG installers are not generated yet.
+- Pushed version tags (`v*`) trigger CI and, only after all matrix checks pass, publish portable Windows/Linux/macOS binaries plus a Windows setup executable. MSI, AppImage/DEB and DMG packages are not generated yet.
+- The Windows installer is unsigned; code signing and notarization are not configured.
 - Some advanced IDE capabilities and native editor interactions may be incomplete.
 
 Please report reproducible problems with operating system, tool versions and relevant logs.
 
 ## Downloads
 
-There is no published tagged release yet. After the first version tag passes CI, these links will point to the generated portable builds:
+There is no published tagged release yet. After the first version tag passes CI, the following assets will be attached to the GitHub Release:
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [droidforge-windows-x64.exe](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe) |
+| Windows installer | [DroidForge-Setup-x64.exe](https://github.com/jigs1188/DroidForge/releases/latest/download/DroidForge-Setup-x64.exe) |
+| Windows portable | [droidforge-windows-x64.exe](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe) |
 | Linux x64 | [droidforge-linux-x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-linux-x64) |
 | macOS Apple Silicon | [droidforge-macos-arm64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-arm64) |
 | macOS Intel | [droidforge-macos-x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-x64) |
 
-These are portable binaries, not installers. The release also includes a SHA-256 checksum file. See the [Windows](docs/installation-windows.md), [Linux](docs/installation-linux.md) and [macOS](docs/installation-macos.md) setup guides.
+The Windows setup executable is generated from the release build with Inno Setup. It installs per-user and creates Start Menu shortcuts; a desktop shortcut is optional. The separate Windows portable `.exe` can be run directly. Linux and macOS assets are portable binaries, not installers. Releases include `SHA256SUMS.txt`.
+
+See the [Windows](docs/installation-windows.md), [Linux](docs/installation-linux.md) and [macOS](docs/installation-macos.md) setup guides.
 
 **Windows binary footprint:** the executable supplied for this audit is 19,590,144 bytes (**18.68 MiB / 19.59 MB**), x86-64. It is a portable `.exe`, not an installer. It is unsigned and uses the Windows console subsystem. The automated release pipeline rebuilds binaries from the tagged source; its output may not be byte-for-byte identical to the supplied file.
 
@@ -72,7 +76,7 @@ Install separately:
 - Android SDK.
 - Android SDK Platform-Tools (`adb`).
 - Android SDK Build-Tools and the platform required by your project.
-- JDK 17 or newer, subject to the Android Gradle Plugin version used by the project.
+- JDK 17 or newer, subject to the Android Gradle Plugin version used by your project.
 - A Gradle Wrapper in the Android project (`gradlew` / `gradlew.bat`).
 
 Optional:
@@ -168,11 +172,11 @@ See [Architecture](docs/architecture.md) for data flow and crate boundaries.
 - [Manual Android hardware testing](docs/manual-testing.md)
 - [Troubleshooting](docs/troubleshooting.md)
 
-## CI
+## CI and releases
 
-The GitHub Actions workflow in `.github/workflows/release.yml` runs formatting, workspace checks, Clippy, tests and release builds for Windows x64, Linux x64, macOS ARM64 and macOS x64.
+The GitHub Actions workflow in `.github/workflows/release.yml` runs formatting, workspace checks, Clippy, tests and release builds for Windows x64, Linux x64, macOS ARM64 and macOS x64. The Windows job also builds the per-user Inno Setup installer.
 
-Push a version tag (for example, `v0.1.0`) after reviewing CI. When all platform jobs pass, the release job publishes the four portable binaries plus `SHA256SUMS.txt` to a GitHub Release. It does not produce signed installers or guarantee that Android hardware workflows pass.
+Push a version tag (for example, `v0.1.0`) after reviewing CI. When all platform jobs pass, the release job publishes the portable binaries, `DroidForge-Setup-x64.exe` and `SHA256SUMS.txt` to a GitHub Release.
 
 Check the [Actions tab](https://github.com/jigs1188/DroidForge/actions) for the latest run.
 
@@ -198,7 +202,7 @@ The workspace declares `MIT OR Apache-2.0` in Cargo metadata. Ensure the corresp
 - [ ] Complete end-to-end Android hardware acceptance on Windows, Linux and macOS.
 - [ ] Finish native editor input, IME and mouse-selection ergonomics.
 - [ ] Validate provider setup and connection workflows against real accounts and local Ollama instances.
-- [ ] Produce native installer packages and application bundles.
+- [ ] Add Linux packages and a signed/notarized macOS application bundle.
 - [ ] Improve emulator/AVD management.
 - [ ] Expand accessibility, keyboard navigation and UI automation tests.
 - [ ] Establish a stable 1.0 release process.
