@@ -85,18 +85,7 @@ pub fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = path.metadata() else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    meta.is_file()
 }
 
 /// Return well-known Android SDK root candidates for the current OS without hardcoding a user path.
@@ -122,7 +111,12 @@ pub fn android_sdk_candidates() -> Vec<PathBuf> {
             if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
                 candidates.push(PathBuf::from(local_app_data).join("Android").join("Sdk"));
             }
-            candidates.push(home.join("AppData").join("Local").join("Android").join("Sdk"));
+            candidates.push(
+                home.join("AppData")
+                    .join("Local")
+                    .join("Android")
+                    .join("Sdk"),
+            );
         }
     }
 

@@ -148,7 +148,12 @@ fn render_menu_bar(
                         .text_color(p.bg_editor)
                         .child("D"),
                 )
-                .child(div().text_xs().text_color(p.text_primary).child("DroidForge")),
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child("DroidForge"),
+                ),
         )
         .child(menu_item("mn-file", "File", p, cx, |t, cx| {
             t.open_project_dialog(cx);
@@ -250,13 +255,25 @@ fn render_toolbar(
                     this.navigate(NavSection::Projects, cx);
                 }))
                 .child(div().text_xs().text_color(p.border).child("/"))
-                .child(flat_tb_item("tb-target", target_label, p, cx, |this, cx| {
-                    this.cycle_build_target(cx);
-                }))
+                .child(flat_tb_item(
+                    "tb-target",
+                    target_label,
+                    p,
+                    cx,
+                    |this, cx| {
+                        this.cycle_build_target(cx);
+                    },
+                ))
                 .child(div().text_xs().text_color(p.border).child("/"))
-                .child(flat_tb_item("tb-device", device_label, p, cx, |this, cx| {
-                    this.navigate(NavSection::Devices, cx);
-                }))
+                .child(flat_tb_item(
+                    "tb-device",
+                    device_label,
+                    p,
+                    cx,
+                    |this, cx| {
+                        this.navigate(NavSection::Devices, cx);
+                    },
+                ))
                 .child(ide_accent_btn(
                     "tb-run",
                     "Run",
@@ -287,9 +304,15 @@ fn render_toolbar(
                 .child(flat_tb_item("tb-sdk", "SDK", p, cx, |this, cx| {
                     this.navigate(NavSection::SdkManager, cx);
                 }))
-                .child(flat_tb_item("tb-settings", "Settings", p, cx, |this, cx| {
-                    this.navigate(NavSection::Settings, cx);
-                }))
+                .child(flat_tb_item(
+                    "tb-settings",
+                    "Settings",
+                    p,
+                    cx,
+                    |this, cx| {
+                        this.navigate(NavSection::Settings, cx);
+                    },
+                ))
                 .child(flat_tb_item("tb-theme", theme_label, p, cx, |this, cx| {
                     this.toggle_theme(cx);
                 })),
@@ -486,9 +509,30 @@ fn render_right_panel(
                         .flex()
                         .flex_row()
                         .gap_0p5()
-                        .child(right_tab_btn("rt-gradle", "Gradle", rtab == RightTab::Gradle, p, cx, RightTab::Gradle))
-                        .child(right_tab_btn("rt-device", "Device", rtab == RightTab::Device, p, cx, RightTab::Device))
-                        .child(right_tab_btn("rt-ai", "AI", rtab == RightTab::Ai, p, cx, RightTab::Ai)),
+                        .child(right_tab_btn(
+                            "rt-gradle",
+                            "Gradle",
+                            rtab == RightTab::Gradle,
+                            p,
+                            cx,
+                            RightTab::Gradle,
+                        ))
+                        .child(right_tab_btn(
+                            "rt-device",
+                            "Device",
+                            rtab == RightTab::Device,
+                            p,
+                            cx,
+                            RightTab::Device,
+                        ))
+                        .child(right_tab_btn(
+                            "rt-ai",
+                            "AI",
+                            rtab == RightTab::Ai,
+                            p,
+                            cx,
+                            RightTab::Ai,
+                        )),
                 )
                 .child(
                     div()
@@ -515,9 +559,15 @@ fn render_right_panel(
                             .flex()
                             .flex_row()
                             .gap_1()
-                            .child(ide_btn("rp-build", "Build", p, cx, |t, cx| t.start_build(cx)))
-                            .child(ide_btn("rp-clean", "Clean", p, cx, |t, cx| t.clean_project(cx)))
-                            .child(ide_btn("rp-test", "Test", p, cx, |t, cx| t.run_unit_tests(cx)))
+                            .child(ide_btn("rp-build", "Build", p, cx, |t, cx| {
+                                t.start_build(cx)
+                            }))
+                            .child(ide_btn("rp-clean", "Clean", p, cx, |t, cx| {
+                                t.clean_project(cx)
+                            }))
+                            .child(ide_btn("rp-test", "Test", p, cx, |t, cx| {
+                                t.run_unit_tests(cx)
+                            }))
                             .into_any_element(),
                         kv_row("Variant", app.selected_build_target.label(), p.accent, p)
                             .into_any_element(),
@@ -532,8 +582,13 @@ fn render_right_panel(
                             p,
                         )
                         .into_any_element(),
-                        kv_row("Builds", format!("{}", app.recent_builds.len()), p.text_secondary, p)
-                            .into_any_element(),
+                        kv_row(
+                            "Builds",
+                            format!("{}", app.recent_builds.len()),
+                            p.text_secondary,
+                            p,
+                        )
+                        .into_any_element(),
                     ],
                     RightTab::Device => vec![
                         div()
@@ -547,8 +602,13 @@ fn render_right_panel(
                                 t.navigate(NavSection::LiveStudio, cx);
                             }))
                             .into_any_element(),
-                        kv_row("Connected", format!("{}", app.devices.len()), p.text_primary, p)
-                            .into_any_element(),
+                        kv_row(
+                            "Connected",
+                            format!("{}", app.devices.len()),
+                            p.text_primary,
+                            p,
+                        )
+                        .into_any_element(),
                         kv_row("Online", format!("{online}"), p.success, p).into_any_element(),
                         kv_row(
                             "Backend",
@@ -585,8 +645,16 @@ fn render_right_panel(
                             kv_row("Credential", key_status.0, key_status.1, p).into_any_element(),
                             kv_row(
                                 "Remote Consent",
-                                if app.ai_remote_consent { "Granted" } else { "Off" },
-                                if app.ai_remote_consent { p.success } else { p.text_muted },
+                                if app.ai_remote_consent {
+                                    "Granted"
+                                } else {
+                                    "Off"
+                                },
+                                if app.ai_remote_consent {
+                                    p.success
+                                } else {
+                                    p.text_muted
+                                },
                                 p,
                             )
                             .into_any_element(),
@@ -594,13 +662,25 @@ fn render_right_panel(
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(ide_btn("rp-ai-cfg", "Configure Providers", p, cx, |t, cx| {
-                                    t.open_ai_provider_settings(cx);
-                                }))
-                                .child(ide_btn("rp-ai-err", "Explain Build Errors", p, cx, |t, cx| {
-                                    t.navigate(NavSection::AiAssistant, cx);
-                                    t.explain_build_errors(cx);
-                                }))
+                                .child(ide_btn(
+                                    "rp-ai-cfg",
+                                    "Configure Providers",
+                                    p,
+                                    cx,
+                                    |t, cx| {
+                                        t.open_ai_provider_settings(cx);
+                                    },
+                                ))
+                                .child(ide_btn(
+                                    "rp-ai-err",
+                                    "Explain Build Errors",
+                                    p,
+                                    cx,
+                                    |t, cx| {
+                                        t.navigate(NavSection::AiAssistant, cx);
+                                        t.explain_build_errors(cx);
+                                    },
+                                ))
                                 .child(ide_btn("rp-ai-cr", "Analyze Crash", p, cx, |t, cx| {
                                     t.navigate(NavSection::AiAssistant, cx);
                                     t.analyze_logcat_crash(cx);
@@ -618,19 +698,59 @@ fn render_workspace(
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
     if app.show_setup {
-        return div().size_full().p_3().child(setup::render(app, p, cx)).into_any_element();
+        return div()
+            .size_full()
+            .p_3()
+            .child(setup::render(app, p, cx))
+            .into_any_element();
     }
     match app.active_section {
         NavSection::Inspector => inspector::render(app, p, cx).into_any_element(),
-        NavSection::Overview => div().size_full().p_3().child(overview::render(app, p, cx)).into_any_element(),
-        NavSection::Projects => div().size_full().p_3().child(projects::render(app, p, cx)).into_any_element(),
-        NavSection::Devices => div().size_full().p_3().child(devices::render(app, p, cx)).into_any_element(),
-        NavSection::BuildManager => div().size_full().p_3().child(build::render(app, p, cx)).into_any_element(),
-        NavSection::Logcat => div().size_full().p_3().child(logcat::render(app, p, cx)).into_any_element(),
-        NavSection::LiveStudio => div().size_full().p_3().child(live_studio::render(app, p, cx)).into_any_element(),
-        NavSection::AiAssistant => div().size_full().p_3().child(ai_assistant::render(app, p, cx)).into_any_element(),
-        NavSection::SdkManager => div().size_full().p_3().child(sdk::render(app, p, cx)).into_any_element(),
-        NavSection::Settings => div().size_full().p_3().child(settings::render(app, p, cx)).into_any_element(),
+        NavSection::Overview => div()
+            .size_full()
+            .p_3()
+            .child(overview::render(app, p, cx))
+            .into_any_element(),
+        NavSection::Projects => div()
+            .size_full()
+            .p_3()
+            .child(projects::render(app, p, cx))
+            .into_any_element(),
+        NavSection::Devices => div()
+            .size_full()
+            .p_3()
+            .child(devices::render(app, p, cx))
+            .into_any_element(),
+        NavSection::BuildManager => div()
+            .size_full()
+            .p_3()
+            .child(build::render(app, p, cx))
+            .into_any_element(),
+        NavSection::Logcat => div()
+            .size_full()
+            .p_3()
+            .child(logcat::render(app, p, cx))
+            .into_any_element(),
+        NavSection::LiveStudio => div()
+            .size_full()
+            .p_3()
+            .child(live_studio::render(app, p, cx))
+            .into_any_element(),
+        NavSection::AiAssistant => div()
+            .size_full()
+            .p_3()
+            .child(ai_assistant::render(app, p, cx))
+            .into_any_element(),
+        NavSection::SdkManager => div()
+            .size_full()
+            .p_3()
+            .child(sdk::render(app, p, cx))
+            .into_any_element(),
+        NavSection::Settings => div()
+            .size_full()
+            .p_3()
+            .child(settings::render(app, p, cx))
+            .into_any_element(),
     }
 }
 
@@ -676,7 +796,12 @@ fn render_bottom_dock(
     terminal_lines.reverse();
     let mut log_lines: Vec<_> = app.logcat_entries.iter().rev().take(25).cloned().collect();
     log_lines.reverse();
-    let problems = app.build_diagnostics.iter().take(25).cloned().collect::<Vec<_>>();
+    let problems = app
+        .build_diagnostics
+        .iter()
+        .take(25)
+        .cloned()
+        .collect::<Vec<_>>();
     let terminal_active = app.terminal_active;
 
     div()
@@ -702,9 +827,30 @@ fn render_bottom_dock(
                         .flex()
                         .flex_row()
                         .gap_0p5()
-                        .child(dock_tab("dock-out", "Build", tab == BottomTab::Output, p, cx, BottomTab::Output))
-                        .child(dock_tab("dock-lc", "Logcat", tab == BottomTab::Logcat, p, cx, BottomTab::Logcat))
-                        .child(dock_tab("dock-term", "Terminal", tab == BottomTab::Terminal, p, cx, BottomTab::Terminal))
+                        .child(dock_tab(
+                            "dock-out",
+                            "Build",
+                            tab == BottomTab::Output,
+                            p,
+                            cx,
+                            BottomTab::Output,
+                        ))
+                        .child(dock_tab(
+                            "dock-lc",
+                            "Logcat",
+                            tab == BottomTab::Logcat,
+                            p,
+                            cx,
+                            BottomTab::Logcat,
+                        ))
+                        .child(dock_tab(
+                            "dock-term",
+                            "Terminal",
+                            tab == BottomTab::Terminal,
+                            p,
+                            cx,
+                            BottomTab::Terminal,
+                        ))
                         .child(dock_tab(
                             "dock-prob",
                             format!("Problems ({})", app.build_diagnostics.len()),
@@ -713,7 +859,14 @@ fn render_bottom_dock(
                             cx,
                             BottomTab::Problems,
                         ))
-                        .child(dock_tab("dock-evt", "Event Log", tab == BottomTab::EventLog, p, cx, BottomTab::EventLog)),
+                        .child(dock_tab(
+                            "dock-evt",
+                            "Event Log",
+                            tab == BottomTab::EventLog,
+                            p,
+                            cx,
+                            BottomTab::EventLog,
+                        )),
                 )
                 .child(
                     div()
@@ -775,21 +928,27 @@ fn render_bottom_dock(
                             div()
                                 .id("dock-shorter")
                                 .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.resize_output(-30.0, cx)))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.resize_output(-30.0, cx)),
+                                )
                                 .child("−"),
                         )
                         .child(
                             div()
                                 .id("dock-taller")
                                 .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.resize_output(30.0, cx)))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.resize_output(30.0, cx)),
+                                )
                                 .child("+"),
                         )
                         .child(
                             div()
                                 .id("dock-hide")
                                 .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_output_panel(cx)))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_output_panel(cx)),
+                                )
                                 .child("×"),
                         ),
                 ),
@@ -826,7 +985,10 @@ fn render_bottom_dock(
                         .collect(),
                     BottomTab::Logcat => {
                         if log_lines.is_empty() {
-                            vec![empty_hint("No Logcat entries yet. Start streaming in Logcat.", p).into_any_element()]
+                            vec![
+                                empty_hint("No Logcat entries yet. Start streaming in Logcat.", p)
+                                    .into_any_element(),
+                            ]
                         } else {
                             log_lines
                                 .into_iter()
@@ -965,7 +1127,12 @@ fn render_command_palette(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(div().text_xs().text_color(p.text_primary).child("Search Everywhere"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child("Search Everywhere"),
+                )
                 .child(
                     div()
                         .id("palette-close")

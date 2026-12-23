@@ -8,7 +8,11 @@ use gpui::{
 use crate::state::DroidForgeApp;
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     div()
         .size_full()
         .flex()

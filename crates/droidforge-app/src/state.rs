@@ -7,9 +7,8 @@ use std::time::Duration;
 use droidforge_core::CoreHandle;
 use droidforge_domain::{
     AiChatMessage, AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand, AppEvent,
-    AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, LogEntry, LogLevel,
-    NavSection, OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness,
-    ThemeMode,
+    AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, LogEntry, LogLevel, NavSection,
+    OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness, ThemeMode,
 };
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent};
 use uuid::Uuid;
@@ -428,13 +427,19 @@ impl DroidForgeApp {
                     return;
                 }
                 "c" => {
-                    if let Some(text) = self.editor.active_tab().and_then(|t| t.selected_text()).map(ToString::to_string) {
+                    if let Some(text) = self
+                        .editor
+                        .active_tab()
+                        .and_then(|t| t.selected_text())
+                        .map(ToString::to_string)
+                    {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
                     return;
                 }
                 "x" => {
-                    if let Some(text) = self.editor.active_tab_mut().and_then(|t| t.cut_selection()) {
+                    if let Some(text) = self.editor.active_tab_mut().and_then(|t| t.cut_selection())
+                    {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                         cx.notify();
                     }
@@ -974,19 +979,17 @@ impl DroidForgeApp {
                 }
                 cx.notify();
             }
-            "enter" => {
-                match field {
-                    FormField::AiChatPrompt => {
-                        self.send_ai_prompt(cx);
-                    }
-                    FormField::TerminalDefaultShell => {
-                        self.save_terminal_shell_setting(cx);
-                    }
-                    _ => {
-                        self.save_ai_provider_form(cx);
-                    }
+            "enter" => match field {
+                FormField::AiChatPrompt => {
+                    self.send_ai_prompt(cx);
                 }
-            }
+                FormField::TerminalDefaultShell => {
+                    self.save_terminal_shell_setting(cx);
+                }
+                _ => {
+                    self.save_ai_provider_form(cx);
+                }
+            },
             _ => {
                 if !cmd
                     && let Some(ch) = ks.key_char.as_deref()
@@ -1209,11 +1212,15 @@ impl DroidForgeApp {
             .filter(|s| !s.trim().is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| tab.content.chars().take(4000).collect());
-        let prompt = format!("Explain this code from '{label}' and flag any Android bugs or improvements.");
+        let prompt =
+            format!("Explain this code from '{label}' and flag any Android bugs or improvements.");
         self.ai_chat_history.push(AiChatMessage {
             role: "user".to_string(),
             provider_name: self.ai_provider.label().to_string(),
-            model: self.active_ai_status().map(|s| s.config.default_model.clone()).unwrap_or_default(),
+            model: self
+                .active_ai_status()
+                .map(|s| s.config.default_model.clone())
+                .unwrap_or_default(),
             content: prompt.clone(),
             timestamp: chrono::Utc::now(),
         });
@@ -1240,7 +1247,10 @@ impl DroidForgeApp {
         self.ai_chat_history.push(AiChatMessage {
             role: "user".to_string(),
             provider_name: self.ai_provider.label().to_string(),
-            model: self.active_ai_status().map(|s| s.config.default_model.clone()).unwrap_or_default(),
+            model: self
+                .active_ai_status()
+                .map(|s| s.config.default_model.clone())
+                .unwrap_or_default(),
             content: "Explain current Gradle build errors".to_string(),
             timestamp: chrono::Utc::now(),
         });
@@ -1262,7 +1272,15 @@ impl DroidForgeApp {
         recent_errs.reverse();
         let excerpt = recent_errs
             .into_iter()
-            .map(|e| format!("{} {} {}: {}", e.timestamp_raw, e.level.short(), e.tag, e.message))
+            .map(|e| {
+                format!(
+                    "{} {} {}: {}",
+                    e.timestamp_raw,
+                    e.level.short(),
+                    e.tag,
+                    e.message
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let logcat_excerpt = if excerpt.is_empty() {
@@ -1273,7 +1291,10 @@ impl DroidForgeApp {
         self.ai_chat_history.push(AiChatMessage {
             role: "user".to_string(),
             provider_name: self.ai_provider.label().to_string(),
-            model: self.active_ai_status().map(|s| s.config.default_model.clone()).unwrap_or_default(),
+            model: self
+                .active_ai_status()
+                .map(|s| s.config.default_model.clone())
+                .unwrap_or_default(),
             content: "Analyze recent Logcat crash/error entries".to_string(),
             timestamp: chrono::Utc::now(),
         });
@@ -1308,7 +1329,8 @@ impl DroidForgeApp {
     }
 
     pub fn adjust_logcat_capacity(&mut self, delta: i64, cx: &mut Context<Self>) {
-        let next = (self.settings.logcat_buffer_capacity as i64 + delta).clamp(1_000, 100_000) as usize;
+        let next =
+            (self.settings.logcat_buffer_capacity as i64 + delta).clamp(1_000, 100_000) as usize;
         self.settings.logcat_buffer_capacity = next;
         self.persist_settings(cx);
     }
@@ -1434,24 +1456,23 @@ impl DroidForgeApp {
                     recent_builds,
                     settings,
                 } => {
+                    let readiness_ref = &*readiness;
                     self.theme_mode = settings.theme;
                     self.active_section = settings.startup_section;
-                    self.terminal_shell_input = settings
-                        .terminal_default_shell
-                        .clone()
-                        .unwrap_or_default();
+                    self.terminal_shell_input =
+                        settings.terminal_default_shell.clone().unwrap_or_default();
                     self.selected_ai_provider_id = settings.default_ai_provider_id;
                     self.settings = settings;
                     self.selected_project_id = projects.first().map(|p| p.id);
                     self.selected_device_serial = devices.first().map(|d| d.serial.clone());
-                    self.status_message = if readiness.using_mock_backend {
+                    self.status_message = if readiness_ref.using_mock_backend {
                         format!("Ready (Mock ADB) — {} device(s)", devices.len())
-                    } else if readiness.adb.available {
+                    } else if readiness_ref.adb.available {
                         format!("Ready — {} device(s)", devices.len())
                     } else {
                         "Ready — ADB not detected".to_string()
                     };
-                    self.readiness = Some(readiness);
+                    self.readiness = Some(*readiness);
                     self.devices = devices;
                     self.projects = projects;
                     self.recent_builds = recent_builds;
@@ -1573,10 +1594,8 @@ impl DroidForgeApp {
                         self.ollama_models.clear();
                         self.ollama_models_status = Some(err);
                     } else {
-                        self.ollama_models_status = Some(format!(
-                            "Found {} model(s) at {base_url}",
-                            models.len()
-                        ));
+                        self.ollama_models_status =
+                            Some(format!("Found {} model(s) at {base_url}", models.len()));
                         self.ollama_models = models;
                     }
                 }

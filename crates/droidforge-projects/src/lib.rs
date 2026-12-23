@@ -53,8 +53,8 @@ pub fn inspect_project(root: &Path) -> Result<Project, ProjectError> {
         .unwrap_or_else(|| "AndroidProject".to_string());
 
     let gradle_wrapper_path = find_gradle_wrapper(root);
-    let has_settings = root.join("settings.gradle").is_file()
-        || root.join("settings.gradle.kts").is_file();
+    let has_settings =
+        root.join("settings.gradle").is_file() || root.join("settings.gradle.kts").is_file();
     let has_build_file =
         root.join("build.gradle").is_file() || root.join("build.gradle.kts").is_file();
     let has_manifest = root.join("app/src/main/AndroidManifest.xml").is_file()
@@ -89,11 +89,14 @@ pub fn create_android_project(req: &NewProjectRequest) -> Result<Project, Projec
     let name = req.name.trim();
     let pkg = req.package_name.trim();
     if name.is_empty() {
-        return Err(ProjectError::InvalidInput("project name cannot be empty".to_string()));
+        return Err(ProjectError::InvalidInput(
+            "project name cannot be empty".to_string(),
+        ));
     }
     if !pkg.contains('.') || pkg.chars().any(|c| c.is_whitespace()) {
         return Err(ProjectError::InvalidInput(
-            "package name must be a valid reverse-domain identifier (e.g. com.example.app)".to_string(),
+            "package name must be a valid reverse-domain identifier (e.g. com.example.app)"
+                .to_string(),
         ));
     }
 
@@ -126,7 +129,9 @@ pub fn create_android_project(req: &NewProjectRequest) -> Result<Project, Projec
     };
     std::fs::write(
         root.join("build.gradle.kts"),
-        format!("plugins {{\n    id(\"com.android.application\") version \"8.7.3\" apply false\n{kotlin_plugin}}}\n"),
+        format!(
+            "plugins {{\n    id(\"com.android.application\") version \"8.7.3\" apply false\n{kotlin_plugin}}}\n"
+        ),
     )?;
 
     std::fs::write(
@@ -196,7 +201,12 @@ struct AppBuildConfig {
 
 fn parse_app_build_config(root: &Path) -> AppBuildConfig {
     let mut cfg = AppBuildConfig::default();
-    for candidate in ["app/build.gradle.kts", "app/build.gradle", "build.gradle.kts", "build.gradle"] {
+    for candidate in [
+        "app/build.gradle.kts",
+        "app/build.gradle",
+        "build.gradle.kts",
+        "build.gradle",
+    ] {
         let Ok(content) = std::fs::read_to_string(root.join(candidate)) else {
             continue;
         };
@@ -410,7 +420,10 @@ mod tests {
         };
         let proj = create_android_project(&req).expect("create project");
         assert!(proj.is_android_project);
-        assert_eq!(proj.application_id.as_deref(), Some("com.example.myandroidapp"));
+        assert_eq!(
+            proj.application_id.as_deref(),
+            Some("com.example.myandroidapp")
+        );
         assert_eq!(proj.compile_sdk, Some(35));
         assert_eq!(proj.min_sdk, Some(24));
         assert_eq!(proj.modules, vec![":app".to_string()]);

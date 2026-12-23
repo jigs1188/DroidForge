@@ -10,7 +10,11 @@ use gpui::{
 use crate::state::DroidForgeApp;
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     let mock_active = app.settings.use_mock_adb_when_unavailable;
     let has_unauthorized = app
         .devices

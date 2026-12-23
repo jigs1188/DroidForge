@@ -1,12 +1,13 @@
-name: DroidForge CI & Release
+name: Release Build
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
-    branches: [main]
   workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   check-and-test:
@@ -66,75 +67,37 @@ jobs:
       - name: Build release binary
         run: cargo build --release -p droidforge-app --target ${{ matrix.target }}
 
-      - name: Upload platform binary
+      - name: Compute SHA256
+        shell: bash
+        run: |
+          cd target/${{ matrix.target }}/release
+          sha256sum "${{ matrix.bin_name }}" > "${{ matrix.artifact_name }}.sha256"
+
+      - name: Upload release binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: target/${{ matrix.target }}/release/${{ matrix.bin_name }}
+          path: |
+            target/${{ matrix.target }}/release/${{ matrix.bin_name }}
+            target/${{ matrix.target }}/release/${{ matrix.artifact_name }}.sha256
           if-no-files-found: error
 
+  windows-installer:
+    name: Build Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build release executable
+        run: cargo build --release -p droidforge-app --target x86_64-pc-windows-msvc
       - name: Install Inno Setup
-        if: runner.os == 'Windows'
-        run: choco install innosetup --yes --no-progress
-
-      - name: Build Windows installer
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
-          $source = (Resolve-Path 'target\x86_64-pc-windows-msvc\release').Path
-          $icon = (Resolve-Path 'crates\droidforge-app\icon.ico').Path
-          $output = Join-Path $PWD 'dist\windows'
-          New-Item -ItemType Directory -Force -Path $output | Out-Null
-          $version = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}'.TrimStart('v') } else { '0.1.0' }
-          & $iscc "/DSourceDir=$source" "/DOutputDir=$output" "/DAppVersion=$version" "/DAppIcon=$icon" 'packaging\windows\droidforge.iss'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Upload Windows installer
-        if: runner.os == 'Windows'
+        run: choco install innosetup -y --no-progress
+      - name: Compile installer
+        run: ISCC.exe packaging\windows\droidforge.iss
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: droidforge-windows-installer
-          path: dist/windows/DroidForge-Setup-x64.exe
+          path: DroidForge-Setup-x64.exe
           if-no-files-found: error
-
-  publish-release:
-    name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: check-and-test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download platform binaries and installer
-        uses: actions/download-artifact@v4
-        with:
-          pattern: droidforge-*
-          path: artifacts
-
-      - name: Prepare release assets and checksums
-        shell: bash
-        run: |
-          mkdir -p release-assets
-          cp artifacts/droidforge-linux-x64/droidforge release-assets/droidforge-linux-x64
-          cp artifacts/droidforge-windows-x64/droidforge.exe release-assets/droidforge-windows-x64.exe
-          cp artifacts/droidforge-windows-installer/DroidForge-Setup-x64.exe release-assets/DroidForge-Setup-x64.exe
-          cp artifacts/droidforge-macos-arm64/droidforge release-assets/droidforge-macos-arm64
-          cp artifacts/droidforge-macos-x64/droidforge release-assets/droidforge-macos-x64
-          chmod +x release-assets/droidforge-linux-x64 release-assets/droidforge-macos-arm64 release-assets/droidforge-macos-x64
-          cd release-assets
-          sha256sum * > SHA256SUMS.txt
-
-      - name: Publish binaries and installer to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: DroidForge ${{ github.ref_name }}
-          generate_release_notes: true
-          files: |
-            release-assets/DroidForge-Setup-x64.exe
-            release-assets/droidforge-windows-x64.exe
-            release-assets/droidforge-linux-x64
-            release-assets/droidforge-macos-arm64
-            release-assets/droidforge-macos-x64
-            release-assets/SHA256SUMS.txt

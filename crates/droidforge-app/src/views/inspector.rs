@@ -156,11 +156,13 @@ pub fn render(
                             p.accent,
                             "DroidForge Code Editor",
                             "Select a file in the Project Explorer or open a Kotlin, Java, XML, JSON, TOML, or Gradle file to start editing.",
-                            "ed-empty-open",
-                            "Open Source File",
+                            crate::components::EmptyStateAction {
+                                id: "ed-empty-open",
+                                label: "Open Source File",
+                                on_action: Box::new(|this, cx| this.open_source_file_dialog(cx)),
+                            },
                             p,
                             cx,
-                            |this, cx| this.open_source_file_dialog(cx),
                         )
                         .into_any_element(),
                     ],

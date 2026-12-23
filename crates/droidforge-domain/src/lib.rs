@@ -685,13 +685,22 @@ pub enum AppCommand {
     /// Disconnect a wireless debugging device (`adb disconnect <target>`).
     DisconnectTcpDevice { target: String },
     /// Capture a PNG screenshot from a connected device.
-    CaptureScreenshot { serial: String, output_path: PathBuf },
+    CaptureScreenshot {
+        serial: String,
+        output_path: PathBuf,
+    },
     /// Install an APK onto a device (`adb -s <serial> install -r <path>`).
     InstallApk { serial: String, apk_path: PathBuf },
     /// Uninstall an application package from a device.
-    UninstallPackage { serial: String, package_name: String },
+    UninstallPackage {
+        serial: String,
+        package_name: String,
+    },
     /// Launch an installed application using its package name.
-    LaunchApp { serial: String, package_name: String },
+    LaunchApp {
+        serial: String,
+        package_name: String,
+    },
     /// Switch between live CLI ADB and explicit mock ADB for testing/demo.
     SetMockAdbMode(bool),
     /// Inspect and register an existing Android project directory.
@@ -703,7 +712,10 @@ pub enum AppCommand {
     /// Remove a project from the recent projects list.
     RemoveProject { id: Uuid },
     /// Run a Gradle build (`assembleDebug`, `assembleRelease`, `bundleRelease`).
-    StartBuild { project_id: Uuid, target: BuildTarget },
+    StartBuild {
+        project_id: Uuid,
+        target: BuildTarget,
+    },
     /// Build APK, install onto the selected device, and launch the app.
     BuildAndDeploy {
         project_id: Uuid,
@@ -793,7 +805,7 @@ pub enum AppCommand {
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Initialized {
-        readiness: SystemReadiness,
+        readiness: Box<SystemReadiness>,
         devices: Vec<Device>,
         projects: Vec<Project>,
         recent_builds: Vec<BuildRecord>,

@@ -9,7 +9,11 @@ use gpui::{
 use crate::state::DroidForgeApp;
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     let streaming = app.logcat_streaming_serial.is_some();
     let mut visible: Vec<_> = app
         .logcat_entries

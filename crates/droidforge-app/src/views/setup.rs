@@ -12,7 +12,11 @@ use gpui::{
 use crate::state::DroidForgeApp;
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     let rows = match &app.readiness {
         Some(r) => vec![
             dep_row(
@@ -22,7 +26,9 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                     .sdk_root
                     .as_ref()
                     .map(|d| d.display().to_string())
-                    .unwrap_or_else(|| "Not found — set ANDROID_SDK_ROOT or ANDROID_HOME".to_string()),
+                    .unwrap_or_else(|| {
+                        "Not found — set ANDROID_SDK_ROOT or ANDROID_HOME".to_string()
+                    }),
                 p,
             ),
             dep_row(
@@ -37,10 +43,9 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
             dep_row(
                 "Java / JDK",
                 r.sdk.java_version.is_some() || r.sdk.java_home.is_some(),
-                r.sdk
-                    .java_version
-                    .clone()
-                    .unwrap_or_else(|| "Not found — install Temurin JDK 17+ and set JAVA_HOME".to_string()),
+                r.sdk.java_version.clone().unwrap_or_else(|| {
+                    "Not found — install Temurin JDK 17+ and set JAVA_HOME".to_string()
+                }),
                 p,
             ),
             dep_row(

@@ -26,7 +26,11 @@ impl EditorLanguage {
         if name.ends_with(".gradle.kts") || name.ends_with(".gradle") {
             return Self::Gradle;
         }
-        match path.extension().and_then(|e| e.to_str()).unwrap_or_default() {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+        {
             "kt" | "kts" => Self::Kotlin,
             "java" => Self::Java,
             "xml" => Self::Xml,
@@ -81,15 +85,54 @@ pub fn tokenize_line(line: &str, lang: EditorLanguage) -> Vec<SyntaxToken> {
 
     let keywords: &[&str] = match lang {
         EditorLanguage::Kotlin | EditorLanguage::Gradle => &[
-            "package", "import", "class", "object", "interface", "fun", "val", "var", "override",
-            "return", "if", "else", "when", "for", "while", "private", "public", "internal",
-            "plugins", "android", "defaultConfig", "dependencies", "implementation", "true", "false",
+            "package",
+            "import",
+            "class",
+            "object",
+            "interface",
+            "fun",
+            "val",
+            "var",
+            "override",
+            "return",
+            "if",
+            "else",
+            "when",
+            "for",
+            "while",
+            "private",
+            "public",
+            "internal",
+            "plugins",
+            "android",
+            "defaultConfig",
+            "dependencies",
+            "implementation",
+            "true",
+            "false",
             "null",
         ],
         EditorLanguage::Java => &[
-            "package", "import", "class", "interface", "public", "private", "protected", "static",
-            "final", "void", "return", "if", "else", "new", "extends", "implements", "override",
-            "true", "false", "null",
+            "package",
+            "import",
+            "class",
+            "interface",
+            "public",
+            "private",
+            "protected",
+            "static",
+            "final",
+            "void",
+            "return",
+            "if",
+            "else",
+            "new",
+            "extends",
+            "implements",
+            "override",
+            "true",
+            "false",
+            "null",
         ],
         EditorLanguage::Toml | EditorLanguage::Json => &["true", "false", "null"],
         _ => &[],
@@ -297,7 +340,10 @@ impl EditorTab {
                 cur_line += 1;
             }
         }
-        let end = self.content[start..].find('\n').map(|o| start + o).unwrap_or(self.content.len());
+        let end = self.content[start..]
+            .find('\n')
+            .map(|o| start + o)
+            .unwrap_or(self.content.len());
         let target = self.content[start..end]
             .char_indices()
             .nth(col.saturating_sub(1))
@@ -330,7 +376,10 @@ impl EditorTab {
                 cur_line += 1;
             }
         }
-        let end = self.content[start..].find('\n').map(|o| start + o).unwrap_or(self.content.len());
+        let end = self.content[start..]
+            .find('\n')
+            .map(|o| start + o)
+            .unwrap_or(self.content.len());
         let target = self.content[start..end]
             .char_indices()
             .nth(col.saturating_sub(1))
@@ -356,7 +405,8 @@ impl EditorTab {
             return false;
         }
         self.push_undo();
-        self.content.replace_range(line_start..line_start + remove, "");
+        self.content
+            .replace_range(line_start..line_start + remove, "");
         if self.cursor >= line_start {
             self.cursor = self.cursor.saturating_sub(remove).max(line_start);
         }
@@ -667,14 +717,26 @@ mod tests {
     #[test]
     fn tokenizes_kotlin_keywords_and_strings() {
         let tokens = tokenize_line("val name = \"DroidForge\"", EditorLanguage::Kotlin);
-        assert!(tokens.iter().any(|t| t.kind == SyntaxTokenKind::Keyword && t.text == "val"));
-        assert!(tokens.iter().any(|t| t.kind == SyntaxTokenKind::StringLit && t.text == "\"DroidForge\""));
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.kind == SyntaxTokenKind::Keyword && t.text == "val")
+        );
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.kind == SyntaxTokenKind::StringLit && t.text == "\"DroidForge\"")
+        );
     }
 
     #[test]
     fn handles_escaped_quotes_and_unicode_in_strings() {
         let tokens = tokenize_line("val msg = \"hello \\\"नमस्ते\\\"!\"", EditorLanguage::Kotlin);
-        assert!(tokens.iter().any(|t| t.kind == SyntaxTokenKind::StringLit && t.text == "\"hello \\\"नमस्ते\\\"!\""));
+        assert!(
+            tokens.iter().any(
+                |t| t.kind == SyntaxTokenKind::StringLit && t.text == "\"hello \\\"नमस्ते\\\"!\""
+            )
+        );
     }
 
     #[test]
@@ -706,8 +768,14 @@ mod tests {
 
     #[test]
     fn detects_gradle_and_toml_languages() {
-        assert_eq!(EditorLanguage::from_path(Path::new("build.gradle.kts")), EditorLanguage::Gradle);
-        assert_eq!(EditorLanguage::from_path(Path::new("libs.versions.toml")), EditorLanguage::Toml);
+        assert_eq!(
+            EditorLanguage::from_path(Path::new("build.gradle.kts")),
+            EditorLanguage::Gradle
+        );
+        assert_eq!(
+            EditorLanguage::from_path(Path::new("libs.versions.toml")),
+            EditorLanguage::Toml
+        );
     }
 
     #[test]

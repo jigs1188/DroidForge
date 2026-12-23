@@ -21,7 +21,9 @@ use tracing::{debug, info, warn};
 /// Errors produced by ADB discovery or command execution.
 #[derive(Debug, Error)]
 pub enum AdbError {
-    #[error("ADB executable could not be found in override, ANDROID_HOME/ANDROID_SDK_ROOT, or PATH")]
+    #[error(
+        "ADB executable could not be found in override, ANDROID_HOME/ANDROID_SDK_ROOT, or PATH"
+    )]
     ExecutableNotFound,
     #[error("ADB process error: {0}")]
     Process(#[from] ProcessError),
@@ -64,12 +66,18 @@ pub trait AdbClient: Send + Sync + std::fmt::Debug {
     async fn list_devices(&self, cancel: CancellationToken) -> Result<Vec<RawAdbDevice>, AdbError>;
 
     /// Connect to a wireless debugging device (`host:port`).
-    async fn connect_tcp(&self, address: &str, cancel: CancellationToken)
-    -> Result<String, AdbError>;
+    async fn connect_tcp(
+        &self,
+        address: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, AdbError>;
 
     /// Disconnect a wireless debugging device.
-    async fn disconnect_tcp(&self, target: &str, cancel: CancellationToken)
-    -> Result<String, AdbError>;
+    async fn disconnect_tcp(
+        &self,
+        target: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, AdbError>;
 
     /// Query a single Android system property (`adb -s <serial> shell getprop <key>`).
     async fn get_prop(
@@ -481,7 +489,8 @@ impl AdbClient for CliAdbClient {
             args.push("-r".to_string());
         }
         args.push(apk_path.to_string_lossy().to_string());
-        self.run_simple(args, Duration::from_secs(120), cancel).await
+        self.run_simple(args, Duration::from_secs(120), cancel)
+            .await
     }
 
     async fn uninstall_package(
@@ -706,7 +715,10 @@ impl AdbClient for MockAdbClient {
         Ok("Mock ADB server stopped".to_string())
     }
 
-    async fn list_devices(&self, _cancel: CancellationToken) -> Result<Vec<RawAdbDevice>, AdbError> {
+    async fn list_devices(
+        &self,
+        _cancel: CancellationToken,
+    ) -> Result<Vec<RawAdbDevice>, AdbError> {
         Ok(self
             .devices
             .iter()
@@ -857,8 +869,7 @@ mod tests {
 
     #[test]
     fn parses_adb_version() {
-        let sample =
-            "Android Debug Bridge version 1.0.41\nVersion 35.0.2-12147458\nInstalled as /usr/bin/adb\n";
+        let sample = "Android Debug Bridge version 1.0.41\nVersion 35.0.2-12147458\nInstalled as /usr/bin/adb\n";
         assert_eq!(parse_adb_version(sample).as_deref(), Some("1.0.41"));
     }
 
@@ -871,8 +882,14 @@ mod tests {
 [ro.build.version.sdk]: [35]
 ";
         let props = parse_getprop_output(sample);
-        assert_eq!(props.get("ro.product.manufacturer").map(String::as_str), Some("Google"));
-        assert_eq!(props.get("ro.build.version.sdk").map(String::as_str), Some("35"));
+        assert_eq!(
+            props.get("ro.product.manufacturer").map(String::as_str),
+            Some("Google")
+        );
+        assert_eq!(
+            props.get("ro.build.version.sdk").map(String::as_str),
+            Some("35")
+        );
     }
 
     #[test]

@@ -24,7 +24,9 @@ use uuid::Uuid;
 
 #[derive(Debug, Error)]
 pub enum StreamingError {
-    #[error("scrcpy executable was not found in override or PATH. Install scrcpy (https://github.com/Genymobile/scrcpy) to enable Live Studio.")]
+    #[error(
+        "scrcpy executable was not found in override or PATH. Install scrcpy (https://github.com/Genymobile/scrcpy) to enable Live Studio."
+    )]
     ScrcpyNotFound,
     #[error("a scrcpy session is already running for device '{0}'")]
     AlreadyStreaming(String),
@@ -114,7 +116,10 @@ impl ScreenStreamer for ScrcpyManager {
     async fn start_session(&self, device_serial: &str) -> Result<StreamingSession, StreamingError> {
         let exe = self.resolve_exe()?;
         {
-            let guard = self.sessions.lock().map_err(|_| StreamingError::LockPoisoned)?;
+            let guard = self
+                .sessions
+                .lock()
+                .map_err(|_| StreamingError::LockPoisoned)?;
             if guard.contains_key(device_serial) {
                 return Err(StreamingError::AlreadyStreaming(device_serial.to_string()));
             }
@@ -144,7 +149,10 @@ impl ScreenStreamer for ScrcpyManager {
         };
 
         {
-            let mut guard = self.sessions.lock().map_err(|_| StreamingError::LockPoisoned)?;
+            let mut guard = self
+                .sessions
+                .lock()
+                .map_err(|_| StreamingError::LockPoisoned)?;
             guard.insert(
                 device_serial.to_string(),
                 RunningSession {
@@ -180,7 +188,10 @@ impl ScreenStreamer for ScrcpyManager {
 
     async fn stop_session(&self, device_serial: &str) -> Result<(), StreamingError> {
         let cancel = {
-            let mut guard = self.sessions.lock().map_err(|_| StreamingError::LockPoisoned)?;
+            let mut guard = self
+                .sessions
+                .lock()
+                .map_err(|_| StreamingError::LockPoisoned)?;
             guard
                 .remove(device_serial)
                 .map(|s| s.cancel)

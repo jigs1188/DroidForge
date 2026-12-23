@@ -8,7 +8,11 @@ use gpui::{
 use crate::state::DroidForgeApp;
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     div()
         .size_full()
         .flex()
@@ -26,12 +30,9 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                         .flex_col()
                         .gap_1()
                         .child(div().text_lg().child("SDK Manager & Environment"))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.text_muted)
-                                .child("Live discovery of Android SDK, JDK, Gradle, emulator, and AVDs."),
-                        ),
+                        .child(div().text_xs().text_color(p.text_muted).child(
+                            "Live discovery of Android SDK, JDK, Gradle, emulator, and AVDs.",
+                        )),
                 )
                 .child(
                     div()
@@ -126,10 +127,12 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(div().text_sm().child(format!(
-                                    "Android Emulators / AVDs ({})",
-                                    r.avds.len()
-                                )))
+                                .child(
+                                    div().text_sm().child(format!(
+                                        "Android Emulators / AVDs ({})",
+                                        r.avds.len()
+                                    )),
+                                )
                                 .children(if r.avds.is_empty() {
                                     vec![
                                         div()
@@ -165,12 +168,14 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                                                         .text_xs()
                                                         .text_color(p.bg_panel)
                                                         .cursor_pointer()
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.launch_emulator(
-                                                                avd_name.clone(),
-                                                                cx,
-                                                            );
-                                                        }))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.launch_emulator(
+                                                                    avd_name.clone(),
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
                                                         .child("Launch"),
                                                 )
                                                 .into_any_element()
@@ -188,10 +193,11 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_sm().child(format!(
-                            "Validation Issues ({})",
-                            sdk.issues.len()
-                        )))
+                        .child(
+                            div()
+                                .text_sm()
+                                .child(format!("Validation Issues ({})", sdk.issues.len())),
+                        )
                         .children(if sdk.issues.is_empty() {
                             vec![
                                 div()
@@ -213,15 +219,9 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                                         .flex()
                                         .flex_col()
                                         .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.warning)
-                                                .child(format!(
-                                                    "{}: {}",
-                                                    issue.component, issue.message
-                                                )),
-                                        )
+                                        .child(div().text_xs().text_color(p.warning).child(
+                                            format!("{}: {}", issue.component, issue.message),
+                                        ))
                                         .child(
                                             div()
                                                 .text_xs()

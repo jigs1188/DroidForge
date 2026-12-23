@@ -42,7 +42,6 @@ pub trait SecretStore: Send + Sync + std::fmt::Debug {
     fn delete_secret(&self, key: &str) -> Result<(), PersistenceError>;
 }
 
-
 /// OS-native credential vault adapter backed by the `keyring` crate:
 /// - Windows Credential Manager
 /// - macOS Keychain
@@ -250,7 +249,10 @@ impl Database {
     }
 
     fn run_migrations(&self) -> Result<(), PersistenceError> {
-        let mut conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
@@ -293,7 +295,10 @@ impl Database {
     }
 
     pub fn upsert_project(&self, project: &Project) -> Result<(), PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         conn.execute(
             "INSERT INTO projects (
                 id, name, root_path, gradle_wrapper_path, language, application_id,
@@ -333,7 +338,10 @@ impl Database {
     }
 
     pub fn list_recent_projects(&self, limit: usize) -> Result<Vec<Project>, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         let mut stmt = conn.prepare(
             "SELECT id, name, root_path, gradle_wrapper_path, language, application_id,
                     compile_sdk, min_sdk, target_sdk, modules_json, is_android_project, last_opened_at
@@ -400,13 +408,22 @@ impl Database {
     }
 
     pub fn remove_project(&self, id: Uuid) -> Result<(), PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
-        conn.execute("DELETE FROM projects WHERE id = ?1", params![id.to_string()])?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
+        conn.execute(
+            "DELETE FROM projects WHERE id = ?1",
+            params![id.to_string()],
+        )?;
         Ok(())
     }
 
     pub fn upsert_build_record(&self, record: &BuildRecord) -> Result<(), PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         conn.execute(
             "INSERT INTO build_history (
                 id, project_id, project_name, target, status, started_at, duration_ms, artifact_path, error_summary
@@ -439,7 +456,10 @@ impl Database {
         if device.is_mock {
             return Ok(());
         }
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         conn.execute(
             "INSERT INTO device_history (serial, last_state, transport, model, manufacturer, product, device_codename, android_version, sdk_level, last_seen_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -470,7 +490,10 @@ impl Database {
     }
 
     pub fn list_device_history(&self, limit: usize) -> Result<Vec<Device>, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         let mut stmt = conn.prepare(
             "SELECT serial, last_state, transport, model, manufacturer, product, device_codename, android_version, sdk_level, last_seen_at
              FROM device_history
@@ -506,7 +529,8 @@ impl Database {
                 sdk_level,
                 last_seen_str,
             ) = row?;
-            let state: DeviceState = serde_json::from_str(&state_json).unwrap_or(DeviceState::Offline);
+            let state: DeviceState =
+                serde_json::from_str(&state_json).unwrap_or(DeviceState::Offline);
             let transport: DeviceTransport =
                 serde_json::from_str(&transport_json).unwrap_or(DeviceTransport::Unknown);
             let last_seen_at = DateTime::parse_from_rfc3339(&last_seen_str)
@@ -531,7 +555,10 @@ impl Database {
     }
 
     pub fn list_recent_builds(&self, limit: usize) -> Result<Vec<BuildRecord>, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         let mut stmt = conn.prepare(
             "SELECT id, project_id, project_name, target, status, started_at, duration_ms, artifact_path, error_summary
              FROM build_history
@@ -583,7 +610,10 @@ impl Database {
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         let json = serde_json::to_string(settings)?;
         conn.execute(
             "INSERT INTO settings (key, value_json, updated_at)
@@ -597,7 +627,10 @@ impl Database {
     }
 
     pub fn load_settings(&self) -> Result<AppSettings, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         let raw: Option<String> = conn
             .query_row(
                 "SELECT value_json FROM settings WHERE key = 'app_settings'",
@@ -615,7 +648,10 @@ impl Database {
         &self,
         provider: &AiProviderConfig,
     ) -> Result<(), PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         conn.execute(
             "INSERT INTO ai_providers (id, name, kind, base_url, default_model, secret_ref, enabled)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -640,7 +676,10 @@ impl Database {
     }
 
     pub fn list_ai_providers(&self) -> Result<Vec<AiProviderConfig>, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         let mut stmt = conn.prepare(
             "SELECT id, name, kind, base_url, default_model, secret_ref, enabled
              FROM ai_providers
@@ -677,7 +716,10 @@ impl Database {
     }
 
     pub fn get_ai_provider(&self, id: Uuid) -> Result<Option<AiProviderConfig>, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         let row = conn
             .query_row(
                 "SELECT id, name, kind, base_url, default_model, secret_ref, enabled
@@ -716,7 +758,10 @@ impl Database {
     }
 
     pub fn delete_ai_provider(&self, id: Uuid) -> Result<(), PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| PersistenceError::LockPoisoned)?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned)?;
         conn.execute(
             "DELETE FROM ai_providers WHERE id = ?1",
             params![id.to_string()],
@@ -734,9 +779,11 @@ mod tests {
     #[test]
     fn migrations_and_settings_roundtrip() {
         let db = Database::open_in_memory().expect("in-memory db should open");
-        let mut settings = AppSettings::default();
-        settings.theme = ThemeMode::Light;
-        settings.auto_refresh_devices_secs = 30;
+        let settings = AppSettings {
+            theme: ThemeMode::Light,
+            auto_refresh_devices_secs: 30,
+            ..Default::default()
+        };
         db.save_settings(&settings).expect("save settings");
         let loaded = db.load_settings().expect("load settings");
         assert_eq!(loaded.theme, ThemeMode::Light);
@@ -774,7 +821,9 @@ mod tests {
             status: BuildStatus::Succeeded,
             started_at: Utc::now(),
             duration_ms: Some(4200),
-            artifact_path: Some(PathBuf::from("/workspace/sample/app/build/outputs/apk/debug/app-debug.apk")),
+            artifact_path: Some(PathBuf::from(
+                "/workspace/sample/app/build/outputs/apk/debug/app-debug.apk",
+            )),
             error_summary: None,
         };
         db.upsert_build_record(&build).expect("upsert build");
@@ -802,7 +851,8 @@ mod tests {
     #[test]
     fn migrations_are_idempotent() {
         let db = Database::open_in_memory().expect("open");
-        db.run_migrations().expect("second migration run should succeed");
+        db.run_migrations()
+            .expect("second migration run should succeed");
     }
 
     #[test]

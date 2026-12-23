@@ -10,16 +10,15 @@ use std::time::Duration;
 
 use chrono::Utc;
 use droidforge_adb::{AdbClient, CliAdbClient, MockAdbClient};
-use droidforge_build::{BuildEngine, GradleBuildEngine, parse_gradle_diagnostic};
-use droidforge_devices::DeviceManager;
 use droidforge_ai::{
     AiAssistantClient, AiRequest, HttpAiClient, build_crash_analysis_prompt,
     build_error_explanation_prompt,
 };
+use droidforge_build::{BuildEngine, GradleBuildEngine, parse_gradle_diagnostic};
+use droidforge_devices::DeviceManager;
 use droidforge_domain::{
     AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand, AppEvent, AppSettings,
-    BuildStatus,
-    BuildTarget, OutputLogLine, OutputSeverity, SystemReadiness,
+    BuildStatus, BuildTarget, OutputLogLine, OutputSeverity, SystemReadiness,
 };
 use droidforge_logcat::{BoundedLogBuffer, export_entries, parse_threadtime_line};
 use droidforge_persistence::{Database, OsKeyringSecretStore, SecretStore};
@@ -27,7 +26,7 @@ use droidforge_process::terminal::PtyTerminalSession;
 use droidforge_process::{ProcessRunner, ProcessStreamLine, StreamKind, TokioProcessRunner};
 use droidforge_projects::ProjectManager;
 use droidforge_sdk::SdkManager;
-use droidforge_streaming::{ScreenStreamer, ScrcpyManager, discover_scrcpy_executable};
+use droidforge_streaming::{ScrcpyManager, ScreenStreamer, discover_scrcpy_executable};
 use droidforge_util::AppPaths;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -154,8 +153,10 @@ impl AppCore {
 
         let device_manager = DeviceManager::new(adb, db.clone());
         let project_manager = ProjectManager::new(db.clone());
-        let sdk_manager =
-            SdkManager::with_runner(settings.sdk_root_override.clone(), Arc::clone(&process_runner));
+        let sdk_manager = SdkManager::with_runner(
+            settings.sdk_root_override.clone(),
+            Arc::clone(&process_runner),
+        );
         let build_engine: Arc<dyn BuildEngine> =
             Arc::new(GradleBuildEngine::new(Arc::clone(&process_runner)));
         let streamer: Arc<dyn ScreenStreamer> = Arc::new(ScrcpyManager::new(
@@ -298,8 +299,12 @@ impl AppCore {
                 AppCommand::CancelBuild => {
                     if let Some(token) = self.active_build_cancel.take() {
                         token.cancel();
-                        self.log("build", OutputSeverity::Warn, "Cancelling active Gradle task...")
-                            .await;
+                        self.log(
+                            "build",
+                            OutputSeverity::Warn,
+                            "Cancelling active Gradle task...",
+                        )
+                        .await;
                     }
                 }
                 AppCommand::StartLogcat { serial } => self.handle_start_logcat(serial).await,
@@ -378,8 +383,12 @@ impl AppCore {
                         scrcpy_version,
                     })
                     .await;
-                    self.log("scrcpy", OutputSeverity::Info, "Stopped all scrcpy sessions.")
-                        .await;
+                    self.log(
+                        "scrcpy",
+                        OutputSeverity::Info,
+                        "Stopped all scrcpy sessions.",
+                    )
+                    .await;
                 }
                 AppCommand::ListAiProviders => {
                     self.emit_ai_providers().await;
@@ -478,7 +487,8 @@ impl AppCore {
                     if let Some(term) = &self.active_terminal
                         && let Err(err) = term.write_input(&input)
                     {
-                        self.log("terminal", OutputSeverity::Error, err.to_string()).await;
+                        self.log("terminal", OutputSeverity::Error, err.to_string())
+                            .await;
                     }
                 }
                 AppCommand::ResizeTerminal { cols, rows } => {
@@ -574,7 +584,7 @@ impl AppCore {
 
         self.ensure_default_ai_provider();
         self.emit(AppEvent::Initialized {
-            readiness,
+            readiness: Box::new(readiness),
             devices: refresh.devices,
             projects,
             recent_builds,
@@ -585,7 +595,11 @@ impl AppCore {
     }
 
     async fn handle_refresh_sdk(&mut self) {
-        let adb_status = self.device_manager.adb_client().probe(self.cancel.clone()).await;
+        let adb_status = self
+            .device_manager
+            .adb_client()
+            .probe(self.cancel.clone())
+            .await;
         let readiness = self.build_readiness(adb_status).await;
         self.log(
             "sdk",
@@ -633,11 +647,16 @@ impl AppCore {
         let _ = adb.kill_server(self.cancel.clone()).await;
         match adb.start_server(self.cancel.clone()).await {
             Ok(msg) => {
-                self.log("adb", OutputSeverity::Success, format!("ADB restarted: {msg}"))
-                    .await;
+                self.log(
+                    "adb",
+                    OutputSeverity::Success,
+                    format!("ADB restarted: {msg}"),
+                )
+                .await;
             }
             Err(err) => {
-                self.log("adb", OutputSeverity::Error, err.to_string()).await;
+                self.log("adb", OutputSeverity::Error, err.to_string())
+                    .await;
             }
         }
         self.handle_refresh_devices().await;
@@ -655,7 +674,8 @@ impl AppCore {
                 self.handle_refresh_devices().await;
             }
             Err(err) => {
-                self.log("adb", OutputSeverity::Error, err.to_string()).await;
+                self.log("adb", OutputSeverity::Error, err.to_string())
+                    .await;
             }
         }
     }
@@ -672,7 +692,8 @@ impl AppCore {
                 self.handle_refresh_devices().await;
             }
             Err(err) => {
-                self.log("adb", OutputSeverity::Error, err.to_string()).await;
+                self.log("adb", OutputSeverity::Error, err.to_string())
+                    .await;
             }
         }
     }
@@ -693,7 +714,8 @@ impl AppCore {
                 .await;
             }
             Err(err) => {
-                self.log("adb", OutputSeverity::Error, err.to_string()).await;
+                self.log("adb", OutputSeverity::Error, err.to_string())
+                    .await;
             }
         }
     }
@@ -715,7 +737,8 @@ impl AppCore {
                 self.log("deploy", OutputSeverity::Success, msg).await;
             }
             Err(err) => {
-                self.log("deploy", OutputSeverity::Error, err.to_string()).await;
+                self.log("deploy", OutputSeverity::Error, err.to_string())
+                    .await;
             }
         }
     }
@@ -731,7 +754,8 @@ impl AppCore {
                 self.log("deploy", OutputSeverity::Info, msg).await;
             }
             Err(err) => {
-                self.log("deploy", OutputSeverity::Error, err.to_string()).await;
+                self.log("deploy", OutputSeverity::Error, err.to_string())
+                    .await;
             }
         }
     }
@@ -752,7 +776,8 @@ impl AppCore {
                 .await;
             }
             Err(err) => {
-                self.log("deploy", OutputSeverity::Error, err.to_string()).await;
+                self.log("deploy", OutputSeverity::Error, err.to_string())
+                    .await;
             }
         }
     }
@@ -859,8 +884,12 @@ impl AppCore {
         deploy_serial: Option<String>,
     ) {
         let Some(project) = self.project_manager.get_by_id(project_id) else {
-            self.log("build", OutputSeverity::Error, "Selected project not found.")
-                .await;
+            self.log(
+                "build",
+                OutputSeverity::Error,
+                "Selected project not found.",
+            )
+            .await;
             return;
         };
 
@@ -875,7 +904,10 @@ impl AppCore {
         self.log(
             "build",
             OutputSeverity::Info,
-            format!("Running Gradle task '{task_name}' for '{}'...", project.name),
+            format!(
+                "Running Gradle task '{task_name}' for '{}'...",
+                project.name
+            ),
         )
         .await;
         self.emit(AppEvent::BuildStateChanged {
@@ -948,7 +980,10 @@ impl AppCore {
                     && let Some(serial) = deploy_serial
                     && let Some(apk) = &record.artifact_path
                 {
-                    match adb.install_apk(&serial, apk, true, self.cancel.clone()).await {
+                    match adb
+                        .install_apk(&serial, apk, true, self.cancel.clone())
+                        .await
+                    {
                         Ok(msg) => {
                             self.log("deploy", OutputSeverity::Success, msg).await;
                             if let Some(pkg) = &project.application_id {
@@ -1228,7 +1263,10 @@ impl AppCore {
         self.log(
             "ai",
             OutputSeverity::Success,
-            format!("Saved AI provider '{}' ({}).", config.name, config.default_model),
+            format!(
+                "Saved AI provider '{}' ({}).",
+                config.name, config.default_model
+            ),
         )
         .await;
         self.emit_ai_providers().await;
@@ -1417,7 +1455,8 @@ impl AppCore {
             ));
         }
         if logcat_cap_changed {
-            self.logcat_buffer = BoundedLogBuffer::new(self.settings.logcat_buffer_capacity.max(500));
+            self.logcat_buffer =
+                BoundedLogBuffer::new(self.settings.logcat_buffer_capacity.max(500));
         }
         self.emit(AppEvent::SettingsUpdated {
             settings: self.settings.clone(),
@@ -1428,12 +1467,7 @@ impl AppCore {
         }
     }
 
-    async fn handle_ai_request(
-        &mut self,
-        prompt: String,
-        context: String,
-        user_consented: bool,
-    ) {
+    async fn handle_ai_request(&mut self, prompt: String, context: String, user_consented: bool) {
         let Some(client) = self.ai_client.as_ref().map(Arc::clone) else {
             self.log("ai", OutputSeverity::Error, "AI HTTP client unavailable.")
                 .await;
@@ -1449,7 +1483,11 @@ impl AppCore {
                     .default_ai_provider_id
                     .and_then(|id| saved.iter().find(|p| p.id == id).cloned())
             })
-            .or_else(|| saved.into_iter().find(|p| p.kind == self.active_ai_provider))
+            .or_else(|| {
+                saved
+                    .into_iter()
+                    .find(|p| p.kind == self.active_ai_provider)
+            })
             .unwrap_or_else(|| {
                 let kind = self.active_ai_provider;
                 AiProviderConfig {
@@ -1511,7 +1549,11 @@ impl AppCore {
                 let evt_tx = self.evt_tx.clone();
                 tokio::spawn(async move {
                     while let Some(chunk) = rx.recv().await {
-                        if evt_tx.send(AppEvent::TerminalOutput { chunk }).await.is_err() {
+                        if evt_tx
+                            .send(AppEvent::TerminalOutput { chunk })
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -1527,8 +1569,12 @@ impl AppCore {
                     shell: Some(shell.clone()),
                 })
                 .await;
-                self.log("terminal", OutputSeverity::Success, format!("Started PTY shell: {shell}"))
-                    .await;
+                self.log(
+                    "terminal",
+                    OutputSeverity::Success,
+                    format!("Started PTY shell: {shell}"),
+                )
+                .await;
             }
             Err(err) => {
                 self.log("terminal", OutputSeverity::Error, err.to_string())

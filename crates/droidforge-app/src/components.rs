@@ -158,17 +158,24 @@ pub fn empty_hint(message: &'static str, p: Palette) -> impl IntoElement {
         .child(message)
 }
 
+/// Action descriptor for an empty-state panel button.
+type EmptyAction = Box<dyn Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>)>;
+
+pub struct EmptyStateAction {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub on_action: EmptyAction,
+}
+
 /// Purposeful IDE empty state card with icon badge, heading, description, and action button.
 pub fn empty_state_panel(
     badge: &'static str,
     badge_color: Hsla,
     title: &'static str,
     description: &'static str,
-    action_id: &'static str,
-    action_label: &'static str,
+    action: EmptyStateAction,
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
-    on_action: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
 ) -> impl IntoElement {
     div()
         .size_full()
@@ -204,19 +211,14 @@ pub fn empty_state_panel(
                         .child(badge),
                 )
                 .child(div().text_sm().text_color(p.text_primary).child(title))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.text_muted)
-                        .child(description),
-                )
+                .child(div().text_xs().text_color(p.text_muted).child(description))
                 .child(ide_accent_btn(
-                    action_id,
-                    action_label,
+                    action.id,
+                    action.label,
                     p.accent,
                     p.bg_editor,
                     cx,
-                    on_action,
+                    action.on_action,
                 )),
         )
 }
@@ -231,7 +233,11 @@ pub fn file_type_badge(path: &Path, p: Palette) -> (&'static str, Hsla) {
     if name.ends_with(".gradle.kts") || name.ends_with(".gradle") {
         return ("GR", p.badge_gradle);
     }
-    match path.extension().and_then(|e| e.to_str()).unwrap_or_default() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+    {
         "kt" | "kts" => ("KT", p.badge_kt),
         "java" => ("JV", p.danger),
         "xml" => ("XM", p.badge_xml),

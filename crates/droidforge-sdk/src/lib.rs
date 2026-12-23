@@ -111,13 +111,19 @@ impl SdkManager {
     }
 
     /// Launch an Android Virtual Device detached via the discovered `emulator` binary.
-    pub async fn launch_emulator(&self, avd_name: &str, cancel: CancellationToken) -> Result<(), String> {
+    pub async fn launch_emulator(
+        &self,
+        avd_name: &str,
+        cancel: CancellationToken,
+    ) -> Result<(), String> {
         let Some(root) = self.find_sdk_root() else {
             return Err("Android SDK root not found.".to_string());
         };
         let emu_bin = root.join("emulator").join(exe_name("emulator"));
         if !is_executable_file(&emu_bin) {
-            return Err("Android emulator binary not found under $ANDROID_SDK_ROOT/emulator.".to_string());
+            return Err(
+                "Android emulator binary not found under $ANDROID_SDK_ROOT/emulator.".to_string(),
+            );
         }
         info!(avd = %avd_name, "launching emulator");
         let mut cmd = tokio::process::Command::new(emu_bin);
@@ -228,7 +234,9 @@ fn build_validation_issues(status: &SdkStatus) -> Vec<SdkValidationIssue> {
         issues.push(SdkValidationIssue {
             component: "Android SDK".to_string(),
             message: "No Android SDK installation detected.".to_string(),
-            remediation: "Install Android command-line tools and set ANDROID_SDK_ROOT (or ANDROID_HOME).".to_string(),
+            remediation:
+                "Install Android command-line tools and set ANDROID_SDK_ROOT (or ANDROID_HOME)."
+                    .to_string(),
         });
     } else {
         if !status.has_platform_tools {
@@ -276,7 +284,8 @@ mod tests {
             Some("17.0.12")
         );
         assert_eq!(
-            parse_gradle_version("----------------------------------------\nGradle 8.10.2\n").as_deref(),
+            parse_gradle_version("----------------------------------------\nGradle 8.10.2\n")
+                .as_deref(),
             Some("8.10.2")
         );
         assert_eq!(

@@ -10,7 +10,11 @@ use gpui::{
 use crate::state::{DroidForgeApp, FormField, SettingsSubTab};
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     div()
         .size_full()
         .p_3()
@@ -65,7 +69,11 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                             .border_color(if active { p.accent } else { p.bg_panel })
                             .text_xs()
                             .hover(move |s| s.bg(p.bg_hover))
-                            .text_color(if active { p.text_primary } else { p.text_secondary })
+                            .text_color(if active {
+                                p.text_primary
+                            } else {
+                                p.text_secondary
+                            })
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_settings_subtab(tab, cx);
@@ -115,7 +123,11 @@ fn render_general(
         .flex()
         .flex_col()
         .gap_2()
-        .child(section_title("General", "Core IDE behavior persisted in SQLite", p))
+        .child(section_title(
+            "General",
+            "Core IDE behavior persisted in SQLite",
+            p,
+        ))
         .child(action_row(
             "ADB Backend Mode",
             if app.settings.use_mock_adb_when_unavailable {
@@ -141,32 +153,32 @@ fn render_general(
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(div().text_xs().text_color(p.text_primary).child("Startup Screen"))
                 .child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap_1p5()
-                        .children(startup_options.into_iter().map(|(sec, label)| {
-                            let active = app.settings.startup_section == sec;
-                            let sid = format!("set-start-{sec:?}");
-                            div()
-                                .id(SharedString::from(sid))
-                                .px_2()
-                                .py_1()
-                                .rounded_sm()
-                                .bg(if active { p.bg_active } else { p.bg_card })
-                                .border_1()
-                                .border_color(if active { p.accent } else { p.border })
-                                .text_xs()
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_startup_section(sec, cx);
-                                }))
-                                .child(label)
-                        })),
-                ),
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child("Startup Screen"),
+                )
+                .child(div().flex().flex_row().flex_wrap().gap_1p5().children(
+                    startup_options.into_iter().map(|(sec, label)| {
+                        let active = app.settings.startup_section == sec;
+                        let sid = format!("set-start-{sec:?}");
+                        div()
+                            .id(SharedString::from(sid))
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(if active { p.bg_active } else { p.bg_card })
+                            .border_1()
+                            .border_color(if active { p.accent } else { p.border })
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_startup_section(sec, cx);
+                            }))
+                            .child(label)
+                    }),
+                )),
         )
         .child(stepper_row(
             "Device Auto-Refresh Interval",
@@ -219,35 +231,50 @@ fn render_android_sdk(
         )
         .child(path_row(
             "Android SDK Root",
-            app.settings.sdk_root_override.as_deref().map(|v| v.display().to_string()),
+            app.settings
+                .sdk_root_override
+                .as_deref()
+                .map(|v| v.display().to_string()),
             "sdk",
             p,
             cx,
         ))
         .child(path_row(
             "JDK Home Directory",
-            app.settings.jdk_path_override.as_deref().map(|v| v.display().to_string()),
+            app.settings
+                .jdk_path_override
+                .as_deref()
+                .map(|v| v.display().to_string()),
             "jdk",
             p,
             cx,
         ))
         .child(path_row(
             "ADB Executable",
-            app.settings.adb_path_override.as_deref().map(|v| v.display().to_string()),
+            app.settings
+                .adb_path_override
+                .as_deref()
+                .map(|v| v.display().to_string()),
             "adb",
             p,
             cx,
         ))
         .child(path_row(
             "Emulator Executable",
-            app.settings.emulator_path_override.as_deref().map(|v| v.display().to_string()),
+            app.settings
+                .emulator_path_override
+                .as_deref()
+                .map(|v| v.display().to_string()),
             "emulator",
             p,
             cx,
         ))
         .child(path_row(
             "scrcpy Executable",
-            app.settings.scrcpy_path_override.as_deref().map(|v| v.display().to_string()),
+            app.settings
+                .scrcpy_path_override
+                .as_deref()
+                .map(|v| v.display().to_string()),
             "scrcpy",
             p,
             cx,
@@ -263,7 +290,11 @@ fn render_editor(
         .flex()
         .flex_col()
         .gap_2()
-        .child(section_title("Editor", "Preferences applied to the code editor", p))
+        .child(section_title(
+            "Editor",
+            "Preferences applied to the code editor",
+            p,
+        ))
         .child(stepper_row(
             "Font Size",
             format!("{} px", app.settings.editor_font_size),
@@ -310,8 +341,16 @@ fn render_editor(
         )
         .child(action_row(
             "Line Numbers",
-            if app.settings.editor_show_line_numbers { "Shown" } else { "Hidden" },
-            if app.settings.editor_show_line_numbers { "Hide" } else { "Show" },
+            if app.settings.editor_show_line_numbers {
+                "Shown"
+            } else {
+                "Hidden"
+            },
+            if app.settings.editor_show_line_numbers {
+                "Hide"
+            } else {
+                "Show"
+            },
             "set-ed-ln",
             p,
             cx,
@@ -319,8 +358,16 @@ fn render_editor(
         ))
         .child(action_row(
             "Word Wrap",
-            if app.settings.editor_word_wrap { "Enabled" } else { "Disabled" },
-            if app.settings.editor_word_wrap { "Disable" } else { "Enable" },
+            if app.settings.editor_word_wrap {
+                "Enabled"
+            } else {
+                "Disabled"
+            },
+            if app.settings.editor_word_wrap {
+                "Disable"
+            } else {
+                "Enable"
+            },
             "set-ed-wrap",
             p,
             cx,
@@ -328,8 +375,16 @@ fn render_editor(
         ))
         .child(action_row(
             "Autosave Preference",
-            if app.settings.editor_autosave { "Enabled" } else { "Manual Save" },
-            if app.settings.editor_autosave { "Disable" } else { "Enable" },
+            if app.settings.editor_autosave {
+                "Enabled"
+            } else {
+                "Manual Save"
+            },
+            if app.settings.editor_autosave {
+                "Disable"
+            } else {
+                "Enable"
+            },
             "set-ed-auto",
             p,
             cx,
@@ -353,7 +408,11 @@ fn render_terminal(
         .flex()
         .flex_col()
         .gap_2()
-        .child(section_title("Terminal", "Embedded PTY shell configuration", p))
+        .child(section_title(
+            "Terminal",
+            "Embedded PTY shell configuration",
+            p,
+        ))
         .child(
             div()
                 .py_2()
@@ -362,7 +421,12 @@ fn render_terminal(
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(div().text_xs().text_color(p.text_primary).child("Default Shell Override"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child("Default Shell Override"),
+                )
                 .child(
                     div()
                         .flex()
@@ -388,7 +452,11 @@ fn render_terminal(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.focus_form_field(FormField::TerminalDefaultShell, cx);
                                 }))
-                                .child(if focused { format!("{display}|") } else { display }),
+                                .child(if focused {
+                                    format!("{display}|")
+                                } else {
+                                    display
+                                }),
                         )
                         .child(ide_btn(
                             "set-term-save",
@@ -411,11 +479,7 @@ fn render_terminal(
         ))
 }
 
-fn render_ai(
-    app: &DroidForgeApp,
-    p: Palette,
-    cx: &mut Context<DroidForgeApp>,
-) -> impl IntoElement {
+fn render_ai(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
     let default_name = app
         .settings
         .default_ai_provider_id
@@ -488,7 +552,11 @@ fn render_appearance(
         .flex()
         .flex_col()
         .gap_2()
-        .child(section_title("Appearance", "Visual theme and workspace density", p))
+        .child(section_title(
+            "Appearance",
+            "Visual theme and workspace density",
+            p,
+        ))
         .child(action_row(
             "Color Theme",
             theme_name,
@@ -500,8 +568,16 @@ fn render_appearance(
         ))
         .child(action_row(
             "UI Density",
-            if app.settings.ui_compact { "Compact" } else { "Comfortable" },
-            if app.settings.ui_compact { "Switch to Comfortable" } else { "Switch to Compact" },
+            if app.settings.ui_compact {
+                "Compact"
+            } else {
+                "Comfortable"
+            },
+            if app.settings.ui_compact {
+                "Switch to Comfortable"
+            } else {
+                "Switch to Compact"
+            },
             "set-density",
             p,
             cx,
@@ -543,7 +619,12 @@ fn action_row(
                 .flex_col()
                 .gap_0p5()
                 .child(div().text_xs().text_color(p.text_primary).child(label))
-                .child(div().text_xs().text_color(p.text_muted).child(value.to_string())),
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_muted)
+                        .child(value.to_string()),
+                ),
         )
         .child(ide_btn(btn_id, btn_label, p.text_primary, p, cx, on_click))
 }
@@ -640,7 +721,11 @@ fn path_row(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(if has_val { p.text_secondary } else { p.text_muted })
+                        .text_color(if has_val {
+                            p.text_secondary
+                        } else {
+                            p.text_muted
+                        })
                         .child(shown),
                 ),
         )

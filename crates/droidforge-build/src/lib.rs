@@ -87,9 +87,13 @@ impl BuildEngine for GradleBuildEngine {
                         .stderr
                         .lines()
                         .chain(output.stdout.lines())
-                        .find(|l| l.contains("FAILURE:") || l.starts_with("e: ") || l.contains("error:"))
+                        .find(|l| {
+                            l.contains("FAILURE:") || l.starts_with("e: ") || l.contains("error:")
+                        })
                         .map(|l| l.trim().to_string())
-                        .or_else(|| Some(format!("Gradle exited with code {:?}", output.exit_code)));
+                        .or_else(|| {
+                            Some(format!("Gradle exited with code {:?}", output.exit_code))
+                        });
                     Ok(BuildRecord {
                         id,
                         project_id: project.id,

@@ -63,7 +63,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 # Persistence & filesystem
 rusqlite = { version = "0.34", features = ["bundled", "chrono"] }
-notify = "8.0"
 directories = "6.0"
 keyring = "3.6"
 rfd = "0.15"

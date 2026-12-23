@@ -9,7 +9,11 @@ use gpui::{
 use crate::state::DroidForgeApp;
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     let active_proj = app.active_project();
     let active_name = active_proj
         .map(|pr| pr.name.clone())
@@ -37,14 +41,9 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                         .flex_col()
                         .gap_1()
                         .child(div().text_lg().child("Build Manager"))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.text_muted)
-                                .child(format!(
-                                    "Project: {active_name} • Target Device: {target_serial}"
-                                )),
-                        ),
+                        .child(div().text_xs().text_color(p.text_muted).child(format!(
+                            "Project: {active_name} • Target Device: {target_serial}"
+                        ))),
                 )
                 .child(
                     div()
@@ -87,7 +86,9 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                                         .text_xs()
                                         .text_color(p.accent)
                                         .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| this.start_build(cx)))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.start_build(cx)),
+                                        )
                                         .child("Build"),
                                 )
                                 .child(
@@ -110,37 +111,37 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                 ),
         )
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .children(
-                    [
-                        BuildTarget::DebugApk,
-                        BuildTarget::ReleaseApk,
-                        BuildTarget::ReleaseAab,
-                    ]
-                    .into_iter()
-                    .map(|target| {
-                        let active = app.selected_build_target == target;
-                        let bid = format!("target-{}", target.gradle_task());
-                        div()
-                            .id(gpui::SharedString::from(bid))
-                            .px_3()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(if active { p.bg_active } else { p.bg_card })
-                            .border_1()
-                            .border_color(if active { p.accent } else { p.border })
-                            .text_xs()
-                            .text_color(if active { p.text_primary } else { p.text_secondary })
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_build_target(target, cx);
-                            }))
-                            .child(target.label())
-                    }),
-                ),
+            div().flex().flex_row().gap_2().children(
+                [
+                    BuildTarget::DebugApk,
+                    BuildTarget::ReleaseApk,
+                    BuildTarget::ReleaseAab,
+                ]
+                .into_iter()
+                .map(|target| {
+                    let active = app.selected_build_target == target;
+                    let bid = format!("target-{}", target.gradle_task());
+                    div()
+                        .id(gpui::SharedString::from(bid))
+                        .px_3()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(if active { p.bg_active } else { p.bg_card })
+                        .border_1()
+                        .border_color(if active { p.accent } else { p.border })
+                        .text_xs()
+                        .text_color(if active {
+                            p.text_primary
+                        } else {
+                            p.text_secondary
+                        })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_build_target(target, cx);
+                        }))
+                        .child(target.label())
+                }),
+            ),
         )
         .child(
             div()
@@ -242,9 +243,7 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                                         .text_xs()
                                         .child(format!("{} • {}", b.project_name, b.target.label()))
                                         .child(
-                                            div()
-                                                .text_color(status_color)
-                                                .child(b.status.label()),
+                                            div().text_color(status_color).child(b.status.label()),
                                         )
                                         .into_any_element()
                                 })

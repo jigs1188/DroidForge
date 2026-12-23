@@ -40,8 +40,7 @@ impl LogFilter {
             && !query.is_empty()
         {
             let q = query.to_lowercase();
-            if !entry.message.to_lowercase().contains(&q)
-                && !entry.tag.to_lowercase().contains(&q)
+            if !entry.message.to_lowercase().contains(&q) && !entry.tag.to_lowercase().contains(&q)
             {
                 return false;
             }
@@ -180,7 +179,9 @@ mod tests {
         let mut buf = BoundedLogBuffer::new(2);
         buf.push(parse_threadtime_line("12-22 10:00:00.001 10 10 I App: first").expect("p1"));
         buf.push(parse_threadtime_line("12-22 10:00:00.002 10 10 W App: second").expect("p2"));
-        buf.push(parse_threadtime_line("12-22 10:00:00.003 10 10 E App: ANR in com.demo").expect("p3"));
+        buf.push(
+            parse_threadtime_line("12-22 10:00:00.003 10 10 E App: ANR in com.demo").expect("p3"),
+        );
         assert_eq!(buf.len(), 2);
         let filter = LogFilter {
             only_crashes_or_anrs: true,

@@ -109,7 +109,10 @@ impl DeviceManager {
 
     async fn enrich_device(&self, device: &mut Device, cancel: CancellationToken) {
         if let Ok(props) = self.adb.get_all_props(&device.serial, cancel).await {
-            if let Some(mfg) = props.get("ro.product.manufacturer").filter(|s| !s.is_empty()) {
+            if let Some(mfg) = props
+                .get("ro.product.manufacturer")
+                .filter(|s| !s.is_empty())
+            {
                 device.manufacturer = Some(mfg.clone());
             }
             if device.model.is_none()
@@ -117,7 +120,10 @@ impl DeviceManager {
             {
                 device.model = Some(model.clone());
             }
-            if let Some(ver) = props.get("ro.build.version.release").filter(|s| !s.is_empty()) {
+            if let Some(ver) = props
+                .get("ro.build.version.release")
+                .filter(|s| !s.is_empty())
+            {
                 device.android_version = Some(ver.clone());
             }
             if let Some(sdk_raw) = props.get("ro.build.version.sdk") {

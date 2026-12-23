@@ -12,7 +12,11 @@ use gpui::{
 use crate::state::DroidForgeApp;
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     let scrcpy_available = app
         .readiness
         .as_ref()
@@ -21,7 +25,11 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
     let version_text = app
         .scrcpy_version
         .as_deref()
-        .unwrap_or(if scrcpy_available { "detected" } else { "not found" });
+        .unwrap_or(if scrcpy_available {
+            "detected"
+        } else {
+            "not found"
+        });
 
     let online_devices: Vec<_> = app
         .devices

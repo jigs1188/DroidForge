@@ -193,12 +193,13 @@ impl TokioProcessRunner {
     ) -> Result<ProcessOutput, ProcessError> {
         let started = Instant::now();
         let program = spec.program.clone();
-        let mut child = Self::build_command(&spec)
-            .spawn()
-            .map_err(|source| ProcessError::Spawn {
-                program: program.clone(),
-                source,
-            })?;
+        let mut child =
+            Self::build_command(&spec)
+                .spawn()
+                .map_err(|source| ProcessError::Spawn {
+                    program: program.clone(),
+                    source,
+                })?;
 
         let stdout_handle = child.stdout.take().map(|stdout| {
             let tx = stream_tx.clone();
@@ -368,13 +369,10 @@ impl MockProcessRunner {
     }
 
     fn find_stub(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessError> {
-        let guard = self
-            .stubs
-            .lock()
-            .map_err(|_| ProcessError::UnmatchedMock {
-                program: spec.program.clone(),
-                args: spec.args.clone(),
-            })?;
+        let guard = self.stubs.lock().map_err(|_| ProcessError::UnmatchedMock {
+            program: spec.program.clone(),
+            args: spec.args.clone(),
+        })?;
         guard
             .iter()
             .find(|stub| stub.args_match == spec.args)
@@ -435,7 +433,8 @@ mod tests {
 
     #[tokio::test]
     async fn mock_runner_streams_stdout_and_stderr() {
-        let runner = MockProcessRunner::new().with_stub(&["version"], "line1\nline2\n", "warn1\n", 0);
+        let runner =
+            MockProcessRunner::new().with_stub(&["version"], "line1\nline2\n", "warn1\n", 0);
         let (tx, mut rx) = mpsc::channel(16);
         let spec = ProcessSpec::new("adb").arg("version");
         let output = runner

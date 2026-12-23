@@ -20,7 +20,9 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Error)]
 pub enum AiError {
-    #[error("explicit user consent is required before sending project files or logs to '{provider}'")]
+    #[error(
+        "explicit user consent is required before sending project files or logs to '{provider}'"
+    )]
     ConsentRequired { provider: String },
     #[error("missing API key in credential vault for secret ref '{0}'")]
     MissingApiKey(String),
@@ -76,7 +78,10 @@ pub fn build_code_explanation_prompt(file_label: &str, code: &str) -> String {
 }
 
 /// Build the provider-specific chat endpoint URL and JSON request body.
-pub fn build_request_url_and_body(provider: &AiProviderConfig, user_content: &str) -> (String, Value) {
+pub fn build_request_url_and_body(
+    provider: &AiProviderConfig,
+    user_content: &str,
+) -> (String, Value) {
     let base = provider
         .base_url
         .as_deref()
@@ -93,7 +98,10 @@ pub fn build_request_url_and_body(provider: &AiProviderConfig, user_content: &st
             }),
         ),
         AiProviderKind::Gemini => (
-            format!("{base}/v1beta/models/{}:generateContent", provider.default_model),
+            format!(
+                "{base}/v1beta/models/{}:generateContent",
+                provider.default_model
+            ),
             json!({
                 "contents": [{ "parts": [{ "text": user_content }] }],
             }),
@@ -397,7 +405,11 @@ impl AiAssistantClient for HttpAiClient {
                         body: redact_secret(&text, redact_key),
                     });
                 }
-                Ok(format!("Connected to {} (HTTP {}).", provider.name, status.as_u16()))
+                Ok(format!(
+                    "Connected to {} (HTTP {}).",
+                    provider.name,
+                    status.as_u16()
+                ))
             }
             AiProviderKind::Anthropic => {
                 let api_key = self.require_secret(provider)?;
@@ -423,7 +435,10 @@ impl AiAssistantClient for HttpAiClient {
                         body: redact_secret(&text, &api_key),
                     });
                 }
-                Ok(format!("Connected to Anthropic (HTTP {}).", status.as_u16()))
+                Ok(format!(
+                    "Connected to Anthropic (HTTP {}).",
+                    status.as_u16()
+                ))
             }
             AiProviderKind::Gemini => {
                 let api_key = self.require_secret(provider)?;
@@ -448,7 +463,10 @@ impl AiAssistantClient for HttpAiClient {
                         body: redact_secret(&text, &api_key),
                     });
                 }
-                Ok(format!("Connected to Google Gemini (HTTP {}).", status.as_u16()))
+                Ok(format!(
+                    "Connected to Google Gemini (HTTP {}).",
+                    status.as_u16()
+                ))
             }
         }
     }
@@ -534,8 +552,10 @@ mod tests {
 
     #[test]
     fn builds_provider_specific_urls_and_payloads() {
-        let (oai_url, oai_body) =
-            build_request_url_and_body(&sample_cfg(AiProviderKind::OpenAi, None, "gpt-4o-mini"), "hi");
+        let (oai_url, oai_body) = build_request_url_and_body(
+            &sample_cfg(AiProviderKind::OpenAi, None, "gpt-4o-mini"),
+            "hi",
+        );
         assert_eq!(oai_url, "https://api.openai.com/v1/chat/completions");
         assert_eq!(oai_body["model"], "gpt-4o-mini");
 
@@ -582,7 +602,10 @@ mod tests {
             context: "NullPointerException".to_string(),
             user_consented: false,
         };
-        let err = client.explain(&cfg, req).await.expect_err("must require consent");
+        let err = client
+            .explain(&cfg, req)
+            .await
+            .expect_err("must require consent");
         assert!(matches!(err, AiError::ConsentRequired { .. }));
     }
 
@@ -596,7 +619,10 @@ mod tests {
             context: String::new(),
             user_consented: true,
         };
-        let err = client.explain(&cfg, req).await.expect_err("must report missing key");
+        let err = client
+            .explain(&cfg, req)
+            .await
+            .expect_err("must report missing key");
         assert!(matches!(err, AiError::MissingApiKey(_)));
     }
 }

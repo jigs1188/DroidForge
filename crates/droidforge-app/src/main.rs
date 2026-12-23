@@ -1,5 +1,7 @@
 //! DroidForge desktop application entry point (GPUI 0.3.0).
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod components;
 mod dialogs;
 mod editor;
@@ -7,7 +9,9 @@ mod state;
 mod theme;
 mod views;
 
-use gpui::{App, AppContext, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+};
 use tracing_subscriber::EnvFilter;
 
 use crate::state::DroidForgeApp;

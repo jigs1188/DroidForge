@@ -57,9 +57,28 @@ The Windows setup executable is generated from the release build with Inno Setup
 
 See the [Windows](docs/installation-windows.md), [Linux](docs/installation-linux.md) and [macOS](docs/installation-macos.md) setup guides.
 
-**Windows binary footprint:** the executable supplied for this audit is 19,590,144 bytes (**18.68 MiB / 19.59 MB**), x86-64. It is a portable `.exe`, not an installer. It is unsigned and uses the Windows console subsystem. The automated release pipeline rebuilds binaries from the tagged source; its output may not be byte-for-byte identical to the supplied file.
+**Windows binary footprint:** the executable supplied for this audit is 19,590,144 bytes (**18.68 MiB / 19.59 MB**), x86-64. It is a portable `.exe`, not an installer. It is unsigned. Windows builds are native **GUI-subsystem** executables (no console window) with an embedded icon and native title bar, and can be launched detached from a terminal via the Start Menu/Desktop shortcut. The automated release pipeline rebuilds binaries from the tagged source; its output may not be byte-for-byte identical to the supplied file.
 
 **Startup performance:** no verified startup-time figure is published yet. The audit environment cannot run Windows GUI executables. See [Binary Size and Performance](docs/performance.md) and use the included [Windows startup benchmark](scripts/measure-startup.ps1) to measure time to the first visible window.
+
+## What's changed
+
+- Windows builds are now **GUI-subsystem** executables (no console window) with a native title bar, an embedded application icon, and one-click/detached launching — closing a terminal no longer closes the app.
+- Release CI corrected: per-platform binary names (`droidforge` / `droidforge.exe`), `SHA256SUMS`/per-artifact checksums, and an Inno Setup installer job (`ISCC.exe`).
+- `packaging/windows/droidforge.iss` and the app icon added; `Cargo.lock` committed for reproducible release builds.
+- Build/test/formatting fixes across crates (path handling, clippy `-D warnings` clean, `cargo fmt`), and a new cross-platform `droidforge-ios` helper crate with its own tests.
+
+## Windows app
+
+DroidForge on Windows is a **native GUI application** (Rust/GPUI), built as a **GUI-subsystem** executable: it opens a desktop window and does not require or attach to a terminal. It has a native title bar (minimize / maximize / close / resize) and an embedded application icon.
+
+Launch it with the **Start Menu** or **Desktop** shortcut, or from PowerShell with `Start-Process droidforge`, so it runs detached — closing a terminal will not close the app. The Windows installer (`DroidForge-Setup-x64.exe`, Inno Setup) installs per-user with Start Menu shortcuts and an optional desktop shortcut; the portable `droidforge-windows-x64.exe` runs directly. The executable is unsigned, so SmartScreen may warn until code signing is configured.
+
+## Platforms
+
+- **Windows 10/11 x64** — primary, fully packaged target (portable `.exe` + Inno Setup installer).
+- **Ubuntu 24.04 / WSL2** — native Linux build; the GUI can display through WSLg. Linux build dependencies plus `pkg-config`/fontconfig are required (see `docs/installation-linux.md`).
+- **macOS Apple Silicon / Intel** — native builds produced by CI (`docs/installation-macos.md`); signing/notarization still to be configured.
 
 ## Requirements
 

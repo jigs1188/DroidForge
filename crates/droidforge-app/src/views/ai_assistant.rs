@@ -15,7 +15,11 @@ use crate::components::{icon_chip, status_badge};
 use crate::state::{AiSubTab, DroidForgeApp, FormField};
 use crate::theme::Palette;
 
-pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+pub fn render(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
     div()
         .size_full()
         .p_3()
@@ -49,7 +53,12 @@ pub fn render(app: &DroidForgeApp, p: Palette, cx: &mut Context<DroidForgeApp>) 
                                 .items_center()
                                 .gap_2()
                                 .child(icon_chip("AI", p.purple, p))
-                                .child(div().text_sm().text_color(p.text_primary).child("AI Assistant")),
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.text_primary)
+                                        .child("AI Assistant"),
+                                ),
                         )
                         .child(subtab_btn(
                             "ai-tab-chat",
