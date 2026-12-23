@@ -1,0 +1,91 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/droidforge-util",
+    "crates/droidforge-domain",
+    "crates/droidforge-process",
+    "crates/droidforge-persistence",
+    "crates/droidforge-adb",
+    "crates/droidforge-devices",
+    "crates/droidforge-projects",
+    "crates/droidforge-build",
+    "crates/droidforge-ios",
+    "crates/droidforge-sdk",
+    "crates/droidforge-logcat",
+    "crates/droidforge-streaming",
+    "crates/droidforge-ai",
+    "crates/droidforge-core",
+    "crates/droidforge-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+
+[workspace.dependencies]
+# Internal crates
+droidforge-util = { path = "crates/droidforge-util" }
+droidforge-domain = { path = "crates/droidforge-domain" }
+droidforge-process = { path = "crates/droidforge-process" }
+droidforge-persistence = { path = "crates/droidforge-persistence" }
+droidforge-adb = { path = "crates/droidforge-adb" }
+droidforge-devices = { path = "crates/droidforge-devices" }
+droidforge-projects = { path = "crates/droidforge-projects" }
+droidforge-build = { path = "crates/droidforge-build" }
+droidforge-ios = { path = "crates/droidforge-ios" }
+droidforge-sdk = { path = "crates/droidforge-sdk" }
+droidforge-logcat = { path = "crates/droidforge-logcat" }
+droidforge-streaming = { path = "crates/droidforge-streaming" }
+droidforge-ai = { path = "crates/droidforge-ai" }
+droidforge-core = { path = "crates/droidforge-core" }
+
+# UI — Upstream Zed GPUI (https://github.com/zed-industries/gpui)
+# Exact version pinned to 0.3.0 (released 2026-12-09). Pre-1.0; upgrade both together.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+
+# Async & concurrency
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+async-trait = "0.1"
+
+# Serialization & time
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.16", features = ["v4", "serde"] }
+
+# Errors & observability
+anyhow = "1.0"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Persistence & filesystem
+rusqlite = { version = "0.34", features = ["bundled", "chrono"] }
+directories = "6.0"
+keyring = "3.6"
+rfd = "0.15"
+portable-pty = "0.9"
+
+# Networking (used in M5 AI engine & future update checks)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

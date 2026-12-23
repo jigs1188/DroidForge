@@ -1,0 +1,819 @@
+//! Code editor state abstraction with syntax tokenization, tabs, dirty tracking,
+//! UTF-8-safe cursor/selection editing primitives, undo/redo stacks, and find/replace.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+/// Supported Android project file languages for syntax highlighting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorLanguage {
+    Kotlin,
+    Java,
+    Xml,
+    Json,
+    Toml,
+    Gradle,
+    PlainText,
+}
+
+impl EditorLanguage {
+    pub fn from_path(path: &Path) -> Self {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        if name.ends_with(".gradle.kts") || name.ends_with(".gradle") {
+            return Self::Gradle;
+        }
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+        {
+            "kt" | "kts" => Self::Kotlin,
+            "java" => Self::Java,
+            "xml" => Self::Xml,
+            "json" => Self::Json,
+            "toml" => Self::Toml,
+            _ => Self::PlainText,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Kotlin => "Kotlin",
+            Self::Java => "Java",
+            Self::Xml => "XML",
+            Self::Json => "JSON",
+            Self::Toml => "TOML",
+            Self::Gradle => "Gradle",
+            Self::PlainText => "Plain Text",
+        }
+    }
+}
+
+/// Token classes produced by the lightweight line tokenizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyntaxTokenKind {
+    Plain,
+    Keyword,
+    StringLit,
+    Comment,
+    Number,
+}
+
+/// Single syntax-highlighted span within a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxToken {
+    pub kind: SyntaxTokenKind,
+    pub text: String,
+}
+
+/// Classify a single line into lightweight syntax tokens for rendering.
+pub fn tokenize_line(line: &str, lang: EditorLanguage) -> Vec<SyntaxToken> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("//")
+        || (lang == EditorLanguage::Toml && trimmed.starts_with('#'))
+        || (lang == EditorLanguage::Xml && trimmed.starts_with("<!--"))
+    {
+        return vec![SyntaxToken {
+            kind: SyntaxTokenKind::Comment,
+            text: line.to_string(),
+        }];
+    }
+
+    let keywords: &[&str] = match lang {
+        EditorLanguage::Kotlin | EditorLanguage::Gradle => &[
+            "package",
+            "import",
+            "class",
+            "object",
+            "interface",
+            "fun",
+            "val",
+            "var",
+            "override",
+            "return",
+            "if",
+            "else",
+            "when",
+            "for",
+            "while",
+            "private",
+            "public",
+            "internal",
+            "plugins",
+            "android",
+            "defaultConfig",
+            "dependencies",
+            "implementation",
+            "true",
+            "false",
+            "null",
+        ],
+        EditorLanguage::Java => &[
+            "package",
+            "import",
+            "class",
+            "interface",
+            "public",
+            "private",
+            "protected",
+            "static",
+            "final",
+            "void",
+            "return",
+            "if",
+            "else",
+            "new",
+            "extends",
+            "implements",
+            "override",
+            "true",
+            "false",
+            "null",
+        ],
+        EditorLanguage::Toml | EditorLanguage::Json => &["true", "false", "null"],
+        _ => &[],
+    };
+
+    let mut tokens = Vec::new();
+    let mut chars = line.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '"' {
+            let start = idx;
+            let mut end = idx + ch.len_utf8();
+            let mut escaped = false;
+            for (next_idx, next_ch) in chars.by_ref() {
+                end = next_idx + next_ch.len_utf8();
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if next_ch == '\\' {
+                    escaped = true;
+                    continue;
+                }
+                if next_ch == '"' {
+                    break;
+                }
+            }
+            tokens.push(SyntaxToken {
+                kind: SyntaxTokenKind::StringLit,
+                text: line[start..end].to_string(),
+            });
+        } else if ch.is_ascii_alphanumeric() || ch == '_' {
+            let start = idx;
+            let mut end = idx + ch.len_utf8();
+            while let Some(&(next_idx, next_ch)) = chars.peek() {
+                if next_ch.is_ascii_alphanumeric() || next_ch == '_' {
+                    end = next_idx + next_ch.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let word = &line[start..end];
+            let kind = if word.chars().all(|c| c.is_ascii_digit()) {
+                SyntaxTokenKind::Number
+            } else if keywords.contains(&word) {
+                SyntaxTokenKind::Keyword
+            } else {
+                SyntaxTokenKind::Plain
+            };
+            tokens.push(SyntaxToken {
+                kind,
+                text: word.to_string(),
+            });
+        } else {
+            tokens.push(SyntaxToken {
+                kind: SyntaxTokenKind::Plain,
+                text: ch.to_string(),
+            });
+        }
+    }
+    tokens
+}
+
+/// Snapshot stored on undo/redo stacks.
+#[derive(Debug, Clone)]
+struct EditSnapshot {
+    content: String,
+    cursor: usize,
+}
+
+/// Single open document tab tracked by the editor workspace.
+#[derive(Debug, Clone)]
+pub struct EditorTab {
+    pub path: PathBuf,
+    pub language: EditorLanguage,
+    pub content: String,
+    pub cursor: usize,
+    pub selection_anchor: Option<usize>,
+    pub is_dirty: bool,
+    undo_stack: Vec<EditSnapshot>,
+    redo_stack: Vec<EditSnapshot>,
+}
+
+impl EditorTab {
+    pub fn open_from_disk(path: PathBuf) -> std::io::Result<Self> {
+        let content = std::fs::read_to_string(&path)?;
+        let language = EditorLanguage::from_path(&path);
+        Ok(Self {
+            path,
+            language,
+            content,
+            cursor: 0,
+            selection_anchor: None,
+            is_dirty: false,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        })
+    }
+
+    pub fn save_to_disk(&mut self) -> std::io::Result<()> {
+        std::fs::write(&self.path, &self.content)?;
+        self.is_dirty = false;
+        Ok(())
+    }
+
+    pub fn save_as_to_disk(&mut self, new_path: PathBuf) -> std::io::Result<()> {
+        std::fs::write(&new_path, &self.content)?;
+        self.language = EditorLanguage::from_path(&new_path);
+        self.path = new_path;
+        self.is_dirty = false;
+        Ok(())
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.content.lines().count().max(1)
+    }
+
+    fn push_undo(&mut self) {
+        self.undo_stack.push(EditSnapshot {
+            content: self.content.clone(),
+            cursor: self.cursor,
+        });
+        self.redo_stack.clear();
+    }
+
+    fn selection_range(&self) -> Option<Range<usize>> {
+        let anchor = self.selection_anchor?;
+        if anchor == self.cursor {
+            return None;
+        }
+        let (start, end) = if anchor < self.cursor {
+            (anchor, self.cursor)
+        } else {
+            (self.cursor, anchor)
+        };
+        Some(start..end)
+    }
+
+    pub fn selected_text(&self) -> Option<&str> {
+        self.selection_range().and_then(|r| self.content.get(r))
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection_anchor = Some(0);
+        self.cursor = self.content.len();
+    }
+
+    pub fn cut_selection(&mut self) -> Option<String> {
+        let range = self.selection_range()?;
+        let cut = self.content.get(range.clone())?.to_string();
+        self.push_undo();
+        self.content.replace_range(range.clone(), "");
+        self.cursor = range.start;
+        self.selection_anchor = None;
+        self.is_dirty = true;
+        Some(cut)
+    }
+
+    pub fn move_home(&mut self, extend_selection: bool) {
+        self.selection_anchor = if extend_selection {
+            self.selection_anchor.or(Some(self.cursor))
+        } else {
+            None
+        };
+        let line_start = self.content[..self.cursor]
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        self.cursor = line_start;
+    }
+
+    pub fn move_end(&mut self, extend_selection: bool) {
+        self.selection_anchor = if extend_selection {
+            self.selection_anchor.or(Some(self.cursor))
+        } else {
+            None
+        };
+        let line_end = self.content[self.cursor..]
+            .find('\n')
+            .map(|offset| self.cursor + offset)
+            .unwrap_or(self.content.len());
+        self.cursor = line_end;
+    }
+
+    pub fn move_up(&mut self, extend_selection: bool) {
+        let (line, col) = self.cursor_line_col();
+        if line <= 1 {
+            self.move_home(extend_selection);
+            return;
+        }
+        self.selection_anchor = if extend_selection {
+            self.selection_anchor.or(Some(self.cursor))
+        } else {
+            None
+        };
+        let target_line = line - 1;
+        let mut cur_line = 1;
+        let mut start = 0;
+        for (i, b) in self.content.bytes().enumerate() {
+            if cur_line == target_line {
+                start = i;
+                break;
+            }
+            if b == b'\n' {
+                cur_line += 1;
+            }
+        }
+        let end = self.content[start..]
+            .find('\n')
+            .map(|o| start + o)
+            .unwrap_or(self.content.len());
+        let target = self.content[start..end]
+            .char_indices()
+            .nth(col.saturating_sub(1))
+            .map(|(o, _)| start + o)
+            .unwrap_or(end);
+        self.cursor = target;
+    }
+
+    pub fn move_down(&mut self, extend_selection: bool) {
+        let (line, col) = self.cursor_line_col();
+        let total = self.line_count();
+        if line >= total {
+            self.move_end(extend_selection);
+            return;
+        }
+        self.selection_anchor = if extend_selection {
+            self.selection_anchor.or(Some(self.cursor))
+        } else {
+            None
+        };
+        let target_line = line + 1;
+        let mut cur_line = 1;
+        let mut start = self.content.len();
+        for (i, b) in self.content.bytes().enumerate() {
+            if cur_line == target_line {
+                start = i;
+                break;
+            }
+            if b == b'\n' {
+                cur_line += 1;
+            }
+        }
+        let end = self.content[start..]
+            .find('\n')
+            .map(|o| start + o)
+            .unwrap_or(self.content.len());
+        let target = self.content[start..end]
+            .char_indices()
+            .nth(col.saturating_sub(1))
+            .map(|(o, _)| start + o)
+            .unwrap_or(end);
+        self.cursor = target;
+    }
+
+    pub fn unindent_current_line(&mut self) -> bool {
+        let line_start = self.content[..self.cursor]
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        let rest = &self.content[line_start..];
+        let remove = if rest.starts_with("    ") {
+            4
+        } else if rest.starts_with('\t') {
+            1
+        } else {
+            rest.bytes().take(4).take_while(|&b| b == b' ').count()
+        };
+        if remove == 0 {
+            return false;
+        }
+        self.push_undo();
+        self.content
+            .replace_range(line_start..line_start + remove, "");
+        if self.cursor >= line_start {
+            self.cursor = self.cursor.saturating_sub(remove).max(line_start);
+        }
+        self.is_dirty = true;
+        true
+    }
+
+    #[allow(dead_code)]
+    pub fn select_word_at_cursor(&mut self) {
+        let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let start = self.content[..self.cursor]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| is_word(*c))
+            .last()
+            .map(|(i, _)| i)
+            .unwrap_or(self.cursor);
+        let end = self.content[self.cursor..]
+            .char_indices()
+            .take_while(|(_, c)| is_word(*c))
+            .last()
+            .map(|(i, c)| self.cursor + i + c.len_utf8())
+            .unwrap_or(self.cursor);
+        if start < end {
+            self.selection_anchor = Some(start);
+            self.cursor = end;
+        }
+    }
+
+    pub fn matching_bracket_at_cursor(&self) -> Option<char> {
+        let ch = self.content[self.cursor..].chars().next()?;
+        match ch {
+            '(' => Some(')'),
+            ')' => Some('('),
+            '{' => Some('}'),
+            '}' => Some('{'),
+            '[' => Some(']'),
+            ']' => Some('['),
+            _ => None,
+        }
+    }
+
+    pub fn cursor_line_col(&self) -> (usize, usize) {
+        let before = &self.content[..self.cursor.min(self.content.len())];
+        let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+        let col = before
+            .rfind('\n')
+            .map(|idx| before[idx + 1..].chars().count() + 1)
+            .unwrap_or_else(|| before.chars().count() + 1);
+        (line, col)
+    }
+
+    pub fn move_left(&mut self, extend_selection: bool) {
+        self.selection_anchor = if extend_selection {
+            self.selection_anchor.or(Some(self.cursor))
+        } else {
+            None
+        };
+        if let Some((prev, _)) = self.content[..self.cursor].char_indices().next_back() {
+            self.cursor = prev;
+        }
+    }
+
+    pub fn move_right(&mut self, extend_selection: bool) {
+        self.selection_anchor = if extend_selection {
+            self.selection_anchor.or(Some(self.cursor))
+        } else {
+            None
+        };
+        if let Some(ch) = self.content[self.cursor..].chars().next() {
+            self.cursor += ch.len_utf8();
+        }
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        if text.is_empty() && self.selection_range().is_none() {
+            return;
+        }
+        self.push_undo();
+        if let Some(range) = self.selection_range() {
+            self.content.replace_range(range.clone(), text);
+            self.cursor = range.start + text.len();
+            self.selection_anchor = None;
+        } else {
+            self.content.insert_str(self.cursor, text);
+            self.cursor += text.len();
+        }
+        self.is_dirty = true;
+    }
+
+    pub fn backspace(&mut self) -> bool {
+        if let Some(range) = self.selection_range() {
+            self.push_undo();
+            self.content.replace_range(range.clone(), "");
+            self.cursor = range.start;
+            self.selection_anchor = None;
+            self.is_dirty = true;
+            return true;
+        }
+        let Some((prev, _)) = self.content[..self.cursor].char_indices().next_back() else {
+            return false;
+        };
+        self.push_undo();
+        self.content.replace_range(prev..self.cursor, "");
+        self.cursor = prev;
+        self.is_dirty = true;
+        true
+    }
+
+    pub fn delete_forward(&mut self) -> bool {
+        if let Some(range) = self.selection_range() {
+            self.push_undo();
+            self.content.replace_range(range.clone(), "");
+            self.cursor = range.start;
+            self.selection_anchor = None;
+            self.is_dirty = true;
+            return true;
+        }
+        let Some(ch) = self.content[self.cursor..].chars().next() else {
+            return false;
+        };
+        let end = self.cursor + ch.len_utf8();
+        self.push_undo();
+        self.content.replace_range(self.cursor..end, "");
+        self.is_dirty = true;
+        true
+    }
+
+    #[allow(dead_code)]
+    pub fn find_all(&self, needle: &str) -> Vec<Range<usize>> {
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        self.content
+            .match_indices(needle)
+            .map(|(start, matched)| start..start + matched.len())
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    pub fn replace_all(&mut self, needle: &str, replacement: &str) -> usize {
+        if needle.is_empty() {
+            return 0;
+        }
+        let count = self.content.matches(needle).count();
+        if count > 0 {
+            self.push_undo();
+            self.content = self.content.replace(needle, replacement);
+            self.cursor = self.cursor.min(self.content.len());
+            self.selection_anchor = None;
+            self.is_dirty = true;
+        }
+        count
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.redo_stack.push(EditSnapshot {
+                content: self.content.clone(),
+                cursor: self.cursor,
+            });
+            self.content = prev.content;
+            self.cursor = prev.cursor.min(self.content.len());
+            self.selection_anchor = None;
+            self.is_dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(EditSnapshot {
+                content: self.content.clone(),
+                cursor: self.cursor,
+            });
+            self.content = next.content;
+            self.cursor = next.cursor.min(self.content.len());
+            self.selection_anchor = None;
+            self.is_dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn display_title(&self) -> String {
+        let base = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "untitled".to_string());
+        if self.is_dirty {
+            format!("{base} *")
+        } else {
+            base
+        }
+    }
+}
+
+/// Multi-tab editor model decoupled from the GPUI renderer.
+#[derive(Debug, Default, Clone)]
+pub struct EditorWorkspace {
+    pub tabs: Vec<EditorTab>,
+    pub active_index: Option<usize>,
+}
+
+impl EditorWorkspace {
+    pub fn open_file(&mut self, path: PathBuf) -> std::io::Result<()> {
+        if let Some(idx) = self.tabs.iter().position(|t| t.path == path) {
+            self.active_index = Some(idx);
+            return Ok(());
+        }
+        let tab = EditorTab::open_from_disk(path)?;
+        self.tabs.push(tab);
+        self.active_index = Some(self.tabs.len() - 1);
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.tabs.iter().any(|t| t.is_dirty)
+    }
+
+    pub fn active_tab(&self) -> Option<&EditorTab> {
+        self.active_index.and_then(|i| self.tabs.get(i))
+    }
+
+    pub fn active_tab_mut(&mut self) -> Option<&mut EditorTab> {
+        self.active_index.and_then(|i| self.tabs.get_mut(i))
+    }
+
+    pub fn close_tab(&mut self, index: usize) -> Option<EditorTab> {
+        if index >= self.tabs.len() {
+            return None;
+        }
+        let removed = self.tabs.remove(index);
+        self.active_index = if self.tabs.is_empty() {
+            None
+        } else {
+            Some(index.min(self.tabs.len() - 1))
+        };
+        Some(removed)
+    }
+}
+
+/// Collect readable source/config files inside a project root, skipping build caches.
+pub fn list_project_files(root: &Path, max_files: usize) -> Vec<PathBuf> {
+    let mut results = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if results.len() >= max_files {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut sorted: Vec<_> = entries.filter_map(Result::ok).collect();
+        sorted.sort_by_key(|e| e.file_name());
+        for entry in sorted {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                if !matches!(
+                    name.as_str(),
+                    ".git" | ".gradle" | ".idea" | "build" | "target" | "node_modules"
+                ) {
+                    stack.push(path);
+                }
+            } else if matches!(
+                EditorLanguage::from_path(&path),
+                EditorLanguage::Kotlin
+                    | EditorLanguage::Java
+                    | EditorLanguage::Xml
+                    | EditorLanguage::Json
+                    | EditorLanguage::Toml
+                    | EditorLanguage::Gradle
+            ) {
+                results.push(path);
+                if results.len() >= max_files {
+                    break;
+                }
+            }
+        }
+    }
+    results.sort();
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_tab(content: &str) -> EditorTab {
+        EditorTab {
+            path: PathBuf::from("App.kt"),
+            language: EditorLanguage::Kotlin,
+            content: content.to_string(),
+            cursor: 0,
+            selection_anchor: None,
+            is_dirty: false,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn tokenizes_kotlin_keywords_and_strings() {
+        let tokens = tokenize_line("val name = \"DroidForge\"", EditorLanguage::Kotlin);
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.kind == SyntaxTokenKind::Keyword && t.text == "val")
+        );
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.kind == SyntaxTokenKind::StringLit && t.text == "\"DroidForge\"")
+        );
+    }
+
+    #[test]
+    fn handles_escaped_quotes_and_unicode_in_strings() {
+        let tokens = tokenize_line("val msg = \"hello \\\"नमस्ते\\\"!\"", EditorLanguage::Kotlin);
+        assert!(
+            tokens.iter().any(
+                |t| t.kind == SyntaxTokenKind::StringLit && t.text == "\"hello \\\"नमस्ते\\\"!\""
+            )
+        );
+    }
+
+    #[test]
+    fn tracks_dirty_state_undo_and_redo_on_replace() {
+        let mut tab = sample_tab("val x = foo\n");
+        assert_eq!(tab.replace_all("foo", "bar"), 1);
+        assert!(tab.is_dirty);
+        assert!(tab.undo());
+        assert_eq!(tab.content, "val x = foo\n");
+        assert!(tab.redo());
+        assert_eq!(tab.content, "val x = bar\n");
+    }
+
+    #[test]
+    fn supports_utf8_cursor_selection_insert_and_delete() {
+        let mut tab = sample_tab("aनमस्तेb");
+        tab.move_right(false);
+        tab.move_right(true);
+        assert_eq!(tab.selected_text(), Some("न"));
+        tab.insert_text("X");
+        assert_eq!(tab.content, "aXमस्तेb");
+        assert!(tab.backspace());
+        assert_eq!(tab.content, "aमस्तेb");
+        assert!(tab.delete_forward());
+        assert_eq!(tab.content, "aस्तेb");
+        tab.select_all();
+        assert_eq!(tab.selected_text(), Some("aस्तेb"));
+    }
+
+    #[test]
+    fn detects_gradle_and_toml_languages() {
+        assert_eq!(
+            EditorLanguage::from_path(Path::new("build.gradle.kts")),
+            EditorLanguage::Gradle
+        );
+        assert_eq!(
+            EditorLanguage::from_path(Path::new("libs.versions.toml")),
+            EditorLanguage::Toml
+        );
+    }
+
+    #[test]
+    fn supports_home_end_cut_and_cursor_line_col() {
+        let mut tab = sample_tab("ab\ncनम");
+        tab.move_right(false);
+        tab.move_end(false);
+        assert_eq!(tab.cursor_line_col(), (1, 3));
+        tab.move_right(false); // newline
+        tab.move_end(false);
+        assert_eq!(tab.cursor_line_col(), (2, 4));
+        tab.move_home(true);
+        assert_eq!(tab.cut_selection().as_deref(), Some("cनम"));
+        assert_eq!(tab.content, "ab\n");
+        assert!(tab.is_dirty);
+    }
+
+    #[test]
+    fn supports_multiline_up_down_unindent_word_and_bracket() {
+        let mut tab = sample_tab("    fun alpha() {\n    val beta = 1\n}");
+        tab.cursor = 4;
+        tab.move_down(false);
+        assert_eq!(tab.cursor_line_col(), (2, 5));
+        assert!(tab.unindent_current_line());
+        assert_eq!(tab.cursor_line_col(), (2, 1));
+        tab.move_up(false);
+        assert_eq!(tab.cursor_line_col(), (1, 1));
+        tab.cursor = 8; // inside "alpha"
+        tab.select_word_at_cursor();
+        assert_eq!(tab.selected_text(), Some("alpha"));
+        tab.cursor = 16; // '{'
+        assert_eq!(tab.matching_bracket_at_cursor(), Some('}'));
+    }
+
+    #[test]
+    fn finds_all_occurrences() {
+        let tab = sample_tab("fun a() {} fun b() {}");
+        assert_eq!(tab.find_all("fun").len(), 2);
+        assert!(tab.find_all("").is_empty());
+    }
+}

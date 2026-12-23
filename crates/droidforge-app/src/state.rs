@@ -1,0 +1,2028 @@
+//! GPUI root application state communicating with `CoreHandle` via typed commands/events.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use droidforge_core::CoreHandle;
+use droidforge_domain::{
+    AiChatMessage, AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand, AppEvent,
+    AppSettings, BuildArtifact, BuildDiagnostic, BuildRecord, BuildTarget, Device, IosArtifact,
+    IosHostCapability, IosProjectInfo, IosSimulator, LogEntry, LogLevel, NavSection, OutputLogLine,
+    OutputSeverity, Project, StreamingSession, SystemReadiness, ThemeMode,
+};
+use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent};
+use uuid::Uuid;
+
+use crate::editor::EditorWorkspace;
+use crate::theme::Palette;
+
+const MAX_OUTPUT_LINES: usize = 500;
+const MAX_UI_LOGCAT_LINES: usize = 2000;
+const MAX_TERMINAL_OUTPUT_BYTES: usize = 16 * 1024;
+
+/// Active tab inside the resizable bottom dock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BottomTab {
+    Output,
+    Logcat,
+    Terminal,
+    Problems,
+    EventLog,
+}
+
+/// Active tab inside the right contextual tool window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RightTab {
+    Gradle,
+    Device,
+    Ai,
+}
+
+/// Active platform tab inside the Build Manager view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildPlatformTab {
+    Android,
+    Ios,
+}
+
+/// Sub-tab inside the AI Assistant view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiSubTab {
+    Chat,
+    Providers,
+}
+
+/// Sub-tab inside the IDE Settings view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSubTab {
+    General,
+    AndroidSdk,
+    Editor,
+    Terminal,
+    Ai,
+    Appearance,
+}
+
+/// Active inline form text field receiving keyboard input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormField {
+    AiProviderName,
+    AiProviderBaseUrl,
+    AiProviderModel,
+    AiProviderApiKey,
+    AiChatPrompt,
+    TerminalDefaultShell,
+}
+
+/// Root view state owned by GPUI.
+pub struct DroidForgeApp {
+    pub active_section: NavSection,
+    pub theme_mode: ThemeMode,
+    pub sidebar_width: f32,
+    pub output_height: f32,
+    pub show_left_explorer: bool,
+    pub show_right_panel: bool,
+    pub right_tab: RightTab,
+    pub show_output_panel: bool,
+    pub bottom_tab: BottomTab,
+    pub terminal_active: bool,
+    pub terminal_shell: Option<String>,
+    pub terminal_output: String,
+    pub show_command_palette: bool,
+    pub show_setup: bool,
+    pub editor: EditorWorkspace,
+    pub editor_focus_handle: FocusHandle,
+    pub editor_scroll_line: usize,
+    pub project_files: Vec<PathBuf>,
+    pub readiness: Option<SystemReadiness>,
+    pub devices: Vec<Device>,
+    pub projects: Vec<Project>,
+    pub recent_builds: Vec<BuildRecord>,
+    pub build_diagnostics: Vec<BuildDiagnostic>,
+    pub is_building: bool,
+    pub selected_project_id: Option<Uuid>,
+    pub selected_device_serial: Option<String>,
+    pub selected_build_target: BuildTarget,
+    pub selected_module: Option<String>,
+    pub last_build_artifact: Option<BuildArtifact>,
+    pub build_platform_tab: BuildPlatformTab,
+    pub ios_capability: Option<IosHostCapability>,
+    pub ios_project: Option<IosProjectInfo>,
+    pub ios_simulators: Vec<IosSimulator>,
+    pub ios_selected_scheme: Option<String>,
+    pub ios_selected_config: String,
+    pub ios_selected_sim_udid: Option<String>,
+    pub ios_last_artifact: Option<IosArtifact>,
+    pub logcat_entries: VecDeque<LogEntry>,
+    pub logcat_streaming_serial: Option<String>,
+    pub logcat_paused: bool,
+    pub logcat_min_level: LogLevel,
+    pub logcat_only_crashes: bool,
+    pub streaming_sessions: Vec<StreamingSession>,
+    pub scrcpy_version: Option<String>,
+    pub ai_subtab: AiSubTab,
+    pub settings_subtab: SettingsSubTab,
+    pub form_focus_handle: FocusHandle,
+    pub active_form_field: Option<FormField>,
+    pub ai_provider: AiProviderKind,
+    pub ai_providers: Vec<AiProviderStatus>,
+    pub selected_ai_provider_id: Option<Uuid>,
+    pub ai_editing_id: Option<Uuid>,
+    pub ai_form_kind: AiProviderKind,
+    pub ai_form_name: String,
+    pub ai_form_base_url: String,
+    pub ai_form_model: String,
+    pub ai_form_api_key: String,
+    pub ai_form_show_key: bool,
+    pub ai_form_enabled: bool,
+    pub ai_chat_input: String,
+    pub ai_chat_history: Vec<AiChatMessage>,
+    pub ollama_models: Vec<String>,
+    pub ollama_models_status: Option<String>,
+    pub terminal_shell_input: String,
+    pub ai_remote_consent: bool,
+    pub ai_loading: bool,
+    pub ai_last_response: Option<String>,
+    pub settings: AppSettings,
+    pub output_lines: VecDeque<OutputLogLine>,
+    pub status_message: String,
+    pub last_error: Option<String>,
+    core: Option<CoreHandle>,
+}
+
+impl DroidForgeApp {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let (core, status_message, last_error) = match CoreHandle::spawn() {
+            Ok(handle) => {
+                handle.send(AppCommand::Initialize);
+                (
+                    Some(handle),
+                    "Initializing DroidForge core...".to_string(),
+                    None,
+                )
+            }
+            Err(err) => (
+                None,
+                "Core startup failed".to_string(),
+                Some(err.to_string()),
+            ),
+        };
+
+        // Poll typed events from the background Tokio core without blocking the UI thread.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(75))
+                    .await;
+                let keep_running = this
+                    .update(cx, |app, cx| app.drain_core_events(cx))
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        Self {
+            active_section: NavSection::Inspector,
+            theme_mode: ThemeMode::Dark,
+            sidebar_width: 240.0,
+            output_height: 170.0,
+            show_left_explorer: true,
+            show_right_panel: true,
+            right_tab: RightTab::Gradle,
+            show_output_panel: true,
+            bottom_tab: BottomTab::Output,
+            terminal_active: false,
+            terminal_shell: None,
+            terminal_output: String::new(),
+            show_command_palette: false,
+            show_setup: false,
+            editor: EditorWorkspace::default(),
+            editor_focus_handle: cx.focus_handle(),
+            editor_scroll_line: 0,
+            project_files: Vec::new(),
+            readiness: None,
+            devices: Vec::new(),
+            projects: Vec::new(),
+            recent_builds: Vec::new(),
+            build_diagnostics: Vec::new(),
+            is_building: false,
+            selected_project_id: None,
+            selected_device_serial: None,
+            selected_build_target: BuildTarget::DebugApk,
+            selected_module: None,
+            last_build_artifact: None,
+            build_platform_tab: BuildPlatformTab::Android,
+            ios_capability: None,
+            ios_project: None,
+            ios_simulators: Vec::new(),
+            ios_selected_scheme: None,
+            ios_selected_config: "Debug".to_string(),
+            ios_selected_sim_udid: None,
+            ios_last_artifact: None,
+            logcat_entries: VecDeque::with_capacity(256),
+            logcat_streaming_serial: None,
+            logcat_paused: false,
+            logcat_min_level: LogLevel::Verbose,
+            logcat_only_crashes: false,
+            streaming_sessions: Vec::new(),
+            scrcpy_version: None,
+            ai_subtab: AiSubTab::Chat,
+            settings_subtab: SettingsSubTab::General,
+            form_focus_handle: cx.focus_handle(),
+            active_form_field: None,
+            ai_provider: AiProviderKind::Ollama,
+            ai_providers: Vec::new(),
+            selected_ai_provider_id: None,
+            ai_editing_id: None,
+            ai_form_kind: AiProviderKind::OpenAi,
+            ai_form_name: "OpenAI".to_string(),
+            ai_form_base_url: AiProviderKind::OpenAi.default_base_url().to_string(),
+            ai_form_model: AiProviderKind::OpenAi.default_model().to_string(),
+            ai_form_api_key: String::new(),
+            ai_form_show_key: false,
+            ai_form_enabled: true,
+            ai_chat_input: String::new(),
+            ai_chat_history: Vec::new(),
+            ollama_models: Vec::new(),
+            ollama_models_status: None,
+            terminal_shell_input: String::new(),
+            ai_remote_consent: false,
+            ai_loading: false,
+            ai_last_response: None,
+            settings: AppSettings::default(),
+            output_lines: VecDeque::with_capacity(128),
+            status_message,
+            last_error,
+            core,
+        }
+    }
+
+    pub fn palette(&self) -> Palette {
+        Palette::for_mode(self.theme_mode)
+    }
+
+    pub fn send(&mut self, cmd: AppCommand) {
+        if let Some(core) = &self.core {
+            core.send(cmd);
+        }
+    }
+
+    pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        self.active_section = section;
+        self.show_command_palette = false;
+        self.show_setup = false;
+        cx.notify();
+    }
+
+    pub fn toggle_setup_view(&mut self, cx: &mut Context<Self>) {
+        self.show_setup = !self.show_setup;
+        cx.notify();
+    }
+
+    pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        let next = match self.theme_mode {
+            ThemeMode::Dark => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Dark,
+        };
+        self.theme_mode = next;
+        self.settings.theme = next;
+        self.send(AppCommand::SetTheme(next));
+        cx.notify();
+    }
+
+    pub fn toggle_command_palette(&mut self, cx: &mut Context<Self>) {
+        self.show_command_palette = !self.show_command_palette;
+        cx.notify();
+    }
+
+    pub fn toggle_output_panel(&mut self, cx: &mut Context<Self>) {
+        self.show_output_panel = !self.show_output_panel;
+        cx.notify();
+    }
+
+    pub fn toggle_left_explorer(&mut self, cx: &mut Context<Self>) {
+        self.show_left_explorer = !self.show_left_explorer;
+        cx.notify();
+    }
+
+    pub fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
+        self.show_right_panel = !self.show_right_panel;
+        cx.notify();
+    }
+
+    pub fn set_right_tab(&mut self, tab: RightTab, cx: &mut Context<Self>) {
+        self.right_tab = tab;
+        self.show_right_panel = true;
+        cx.notify();
+    }
+
+    pub fn cycle_build_target(&mut self, cx: &mut Context<Self>) {
+        self.selected_build_target = match self.selected_build_target {
+            BuildTarget::DebugApk => BuildTarget::ReleaseApk,
+            BuildTarget::ReleaseApk => BuildTarget::DebugAab,
+            BuildTarget::DebugAab => BuildTarget::ReleaseAab,
+            BuildTarget::ReleaseAab => BuildTarget::DebugApk,
+        };
+        cx.notify();
+    }
+
+    pub fn set_bottom_tab(&mut self, tab: BottomTab, cx: &mut Context<Self>) {
+        self.bottom_tab = tab;
+        self.show_output_panel = true;
+        cx.notify();
+    }
+
+    pub fn start_terminal(&mut self, cx: &mut Context<Self>) {
+        let working_dir = self.active_project().map(|p| p.root_path.clone());
+        self.bottom_tab = BottomTab::Terminal;
+        self.show_output_panel = true;
+        self.status_message = "Starting PTY terminal...".to_string();
+        self.send(AppCommand::StartTerminal { working_dir });
+        cx.notify();
+    }
+
+    pub fn stop_terminal(&mut self, cx: &mut Context<Self>) {
+        self.send(AppCommand::StopTerminal);
+        cx.notify();
+    }
+
+    pub fn send_terminal_input(&mut self, input: impl Into<String>, cx: &mut Context<Self>) {
+        let input = input.into();
+        self.send(AppCommand::SendTerminalInput { input });
+        cx.notify();
+    }
+
+    pub fn clear_terminal_output(&mut self, cx: &mut Context<Self>) {
+        self.terminal_output.clear();
+        cx.notify();
+    }
+
+    pub fn open_source_file_dialog(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async { crate::dialogs::pick_source_file() })
+                .await;
+            if let Some(path) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    match app.editor.open_file(path.clone()) {
+                        Ok(()) => {
+                            app.active_section = NavSection::Inspector;
+                            app.status_message = format!("Opened {}", path.display());
+                        }
+                        Err(err) => {
+                            app.last_error = Some(format!("Open file failed: {err}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn select_editor_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.editor.tabs.len() {
+            self.editor.active_index = Some(index);
+            cx.notify();
+        }
+    }
+
+    pub fn save_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab_mut() {
+            match tab.save_to_disk() {
+                Ok(()) => {
+                    self.status_message = format!("Saved {}", tab.display_title());
+                }
+                Err(err) => {
+                    self.last_error = Some(format!("Save failed: {err}"));
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn undo_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab_mut()
+            && tab.undo()
+        {
+            self.status_message = format!("Undid change in {}", tab.display_title());
+            cx.notify();
+        }
+    }
+
+    pub fn redo_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab_mut()
+            && tab.redo()
+        {
+            self.status_message = format!("Redid change in {}", tab.display_title());
+            cx.notify();
+        }
+    }
+
+    pub fn handle_editor_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        let cmd = ks.modifiers.control || ks.modifiers.platform;
+        let shift = ks.modifiers.shift;
+        let key = ks.key.as_str();
+
+        if cmd {
+            match key {
+                "a" => {
+                    if let Some(tab) = self.editor.active_tab_mut() {
+                        tab.select_all();
+                        cx.notify();
+                    }
+                    return;
+                }
+                "z" if shift => {
+                    self.redo_active_tab(cx);
+                    return;
+                }
+                "z" => {
+                    self.undo_active_tab(cx);
+                    return;
+                }
+                "y" => {
+                    self.redo_active_tab(cx);
+                    return;
+                }
+                "s" => {
+                    self.save_active_tab(cx);
+                    return;
+                }
+                "c" => {
+                    if let Some(text) = self
+                        .editor
+                        .active_tab()
+                        .and_then(|t| t.selected_text())
+                        .map(ToString::to_string)
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    return;
+                }
+                "x" => {
+                    if let Some(text) = self.editor.active_tab_mut().and_then(|t| t.cut_selection())
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        cx.notify();
+                    }
+                    return;
+                }
+                "v" => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text())
+                        && let Some(tab) = self.editor.active_tab_mut()
+                    {
+                        tab.insert_text(&text);
+                        cx.notify();
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        let Some(tab) = self.editor.active_tab_mut() else {
+            return;
+        };
+
+        let mut handled = true;
+        match key {
+            "left" => tab.move_left(shift),
+            "right" => tab.move_right(shift),
+            "up" => tab.move_up(shift),
+            "down" => tab.move_down(shift),
+            "home" => tab.move_home(shift),
+            "end" => tab.move_end(shift),
+            "backspace" => {
+                tab.backspace();
+            }
+            "delete" => {
+                tab.delete_forward();
+            }
+            "enter" => tab.insert_text("\n"),
+            "tab" if shift => {
+                tab.unindent_current_line();
+            }
+            "tab" => tab.insert_text("    "),
+            _ => {
+                if !cmd
+                    && let Some(ch) = ks.key_char.as_deref()
+                    && !ch.is_empty()
+                {
+                    tab.insert_text(ch);
+                } else {
+                    handled = false;
+                }
+            }
+        }
+        if handled {
+            cx.notify();
+        }
+    }
+
+    pub fn close_editor_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.editor.tabs.get(index) else {
+            return;
+        };
+        if !tab.is_dirty {
+            self.editor.close_tab(index);
+            cx.notify();
+            return;
+        }
+        let title = tab.display_title();
+        cx.spawn(async move |this, cx| {
+            let confirmed = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::dialogs::confirm_destructive(
+                        "Unsaved Changes",
+                        &format!("Close '{title}' without saving your changes?"),
+                    )
+                })
+                .await;
+            if confirmed {
+                let _ = this.update(cx, |app, cx| {
+                    app.editor.close_tab(index);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn resize_sidebar(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.sidebar_width = (self.sidebar_width + delta).clamp(180.0, 320.0);
+        cx.notify();
+    }
+
+    pub fn resize_output(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.output_height = (self.output_height + delta).clamp(100.0, 360.0);
+        cx.notify();
+    }
+
+    pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        self.status_message = "Refreshing ADB devices...".to_string();
+        self.send(AppCommand::RefreshDevices);
+        cx.notify();
+    }
+
+    pub fn restart_adb_server(&mut self, cx: &mut Context<Self>) {
+        self.status_message = "Restarting ADB server...".to_string();
+        self.send(AppCommand::RestartAdbServer);
+        cx.notify();
+    }
+
+    pub fn refresh_sdk(&mut self, cx: &mut Context<Self>) {
+        self.status_message = "Validating Android SDK & JDK...".to_string();
+        self.send(AppCommand::RefreshSdk);
+        cx.notify();
+    }
+
+    pub fn toggle_mock_adb(&mut self, cx: &mut Context<Self>) {
+        let next = !self.settings.use_mock_adb_when_unavailable;
+        self.settings.use_mock_adb_when_unavailable = next;
+        self.send(AppCommand::SetMockAdbMode(next));
+        cx.notify();
+    }
+
+    pub fn select_device(&mut self, serial: String, cx: &mut Context<Self>) {
+        self.selected_device_serial = Some(serial);
+        cx.notify();
+    }
+
+    pub fn capture_screenshot(&mut self, serial: String, cx: &mut Context<Self>) {
+        let filename = format!(
+            "droidforge_{}_{}.png",
+            serial.replace([':', '/'], "_"),
+            chrono::Utc::now().format("%Y%m%d_%H%M%S")
+        );
+        let output_path = std::env::temp_dir().join(filename);
+        self.send(AppCommand::CaptureScreenshot {
+            serial,
+            output_path,
+        });
+        cx.notify();
+    }
+
+    pub fn launch_selected_app(&mut self, serial: String, cx: &mut Context<Self>) {
+        if let Some(proj) = self.active_project()
+            && let Some(pkg) = proj.application_id.clone()
+        {
+            self.send(AppCommand::LaunchApp {
+                serial,
+                package_name: pkg,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn select_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.selected_project_id = Some(id);
+        self.refresh_project_files();
+        cx.notify();
+    }
+
+    pub fn refresh_project_files(&mut self) {
+        if let Some(root) = self.active_project().map(|p| p.root_path.clone()) {
+            self.project_files = crate::editor::list_project_files(&root, 200);
+        } else {
+            self.project_files.clear();
+        }
+    }
+
+    pub fn open_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        match self.editor.open_file(path.clone()) {
+            Ok(()) => {
+                self.active_section = NavSection::Inspector;
+                self.editor_scroll_line = 0;
+                self.status_message = format!("Opened {}", path.display());
+            }
+            Err(err) => {
+                self.last_error = Some(format!("Open file failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn save_active_tab_as_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(suggested) = self
+            .editor
+            .active_tab()
+            .and_then(|t| t.path.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async move { crate::dialogs::pick_save_source_file(&suggested) })
+                .await;
+            if let Some(path) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    if let Some(tab) = app.editor.active_tab_mut() {
+                        match tab.save_as_to_disk(path.clone()) {
+                            Ok(()) => {
+                                app.status_message = format!("Saved as {}", path.display());
+                                app.refresh_project_files();
+                            }
+                            Err(err) => {
+                                app.last_error = Some(format!("Save As failed: {err}"));
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn scroll_editor(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let max_scroll = self
+            .editor
+            .active_tab()
+            .map(|t| t.line_count().saturating_sub(1))
+            .unwrap_or(0);
+        let next = (self.editor_scroll_line as isize + delta).clamp(0, max_scroll as isize);
+        self.editor_scroll_line = next as usize;
+        cx.notify();
+    }
+
+    pub fn open_project_dialog(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async { crate::dialogs::pick_project_folder() })
+                .await;
+            if let Some(path) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    app.send(AppCommand::RegisterProject { path });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn install_apk_dialog(&mut self, serial: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async { crate::dialogs::pick_apk_or_aab_file() })
+                .await;
+            if let Some(apk_path) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    app.send(AppCommand::InstallApk { serial, apk_path });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn export_logcat_dialog(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async { crate::dialogs::pick_logcat_export_path() })
+                .await;
+            if let Some(output_path) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    app.send(AppCommand::ExportLogcat { output_path });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn refresh_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.send(AppCommand::RefreshProject { id });
+        cx.notify();
+    }
+
+    pub fn remove_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let project_name = self
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "this project".to_string());
+        cx.spawn(async move |this, cx| {
+            let confirmed = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::dialogs::confirm_destructive(
+                        "Remove Project",
+                        &format!("Remove '{project_name}' from DroidForge? Files on disk will not be deleted."),
+                    )
+                })
+                .await;
+            if confirmed {
+                let _ = this.update(cx, |app, cx| {
+                    if app.selected_project_id == Some(id) {
+                        app.selected_project_id = None;
+                    }
+                    app.send(AppCommand::RemoveProject { id });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn active_project(&self) -> Option<&Project> {
+        self.selected_project_id
+            .and_then(|id| self.projects.iter().find(|p| p.id == id))
+            .or_else(|| self.projects.first())
+    }
+
+    pub fn set_build_target(&mut self, target: BuildTarget, cx: &mut Context<Self>) {
+        self.selected_build_target = target;
+        cx.notify();
+    }
+
+    pub fn start_build(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_project().map(|p| p.id) {
+            self.build_diagnostics.clear();
+            let target = self.selected_build_target;
+            self.send(AppCommand::StartBuild {
+                project_id: id,
+                target,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn build_and_deploy(&mut self, cx: &mut Context<Self>) {
+        if let (Some(proj), Some(serial)) = (
+            self.active_project().map(|p| p.id),
+            self.selected_device_serial
+                .clone()
+                .or_else(|| self.devices.first().map(|d| d.serial.clone())),
+        ) {
+            self.build_diagnostics.clear();
+            let target = self.selected_build_target;
+            self.send(AppCommand::BuildAndDeploy {
+                project_id: proj,
+                serial,
+                target,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn clean_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_project().map(|p| p.id) {
+            self.build_diagnostics.clear();
+            self.send(AppCommand::CleanProject { project_id: id });
+            cx.notify();
+        }
+    }
+
+    pub fn run_unit_tests(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_project().map(|p| p.id) {
+            self.build_diagnostics.clear();
+            self.send(AppCommand::RunUnitTests { project_id: id });
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_build(&mut self, cx: &mut Context<Self>) {
+        self.send(AppCommand::CancelBuild);
+        cx.notify();
+    }
+
+    pub fn start_logcat(&mut self, cx: &mut Context<Self>) {
+        if let Some(serial) = self
+            .selected_device_serial
+            .clone()
+            .or_else(|| self.devices.first().map(|d| d.serial.clone()))
+        {
+            self.send(AppCommand::StartLogcat { serial });
+            cx.notify();
+        }
+    }
+
+    pub fn stop_logcat(&mut self, cx: &mut Context<Self>) {
+        self.send(AppCommand::StopLogcat);
+        cx.notify();
+    }
+
+    pub fn toggle_logcat_pause(&mut self, cx: &mut Context<Self>) {
+        let next = !self.logcat_paused;
+        self.logcat_paused = next;
+        self.send(AppCommand::SetLogcatPaused(next));
+        cx.notify();
+    }
+
+    pub fn clear_logcat(&mut self, cx: &mut Context<Self>) {
+        self.logcat_entries.clear();
+        cx.notify();
+    }
+
+    pub fn set_logcat_level(&mut self, level: LogLevel, cx: &mut Context<Self>) {
+        self.logcat_min_level = level;
+        cx.notify();
+    }
+
+    pub fn toggle_logcat_crashes_only(&mut self, cx: &mut Context<Self>) {
+        self.logcat_only_crashes = !self.logcat_only_crashes;
+        cx.notify();
+    }
+
+    pub fn launch_emulator(&mut self, avd_name: String, cx: &mut Context<Self>) {
+        self.send(AppCommand::LaunchEmulator { avd_name });
+        cx.notify();
+    }
+
+    pub fn start_scrcpy(&mut self, serial: String, cx: &mut Context<Self>) {
+        self.send(AppCommand::StartScrcpy { serial });
+        cx.notify();
+    }
+
+    pub fn stop_scrcpy(&mut self, serial: String, cx: &mut Context<Self>) {
+        self.send(AppCommand::StopScrcpy { serial });
+        cx.notify();
+    }
+
+    pub fn stop_all_scrcpy(&mut self, cx: &mut Context<Self>) {
+        self.send(AppCommand::StopAllScrcpy);
+        cx.notify();
+    }
+
+    pub fn active_ai_status(&self) -> Option<&AiProviderStatus> {
+        self.selected_ai_provider_id
+            .and_then(|id| self.ai_providers.iter().find(|p| p.config.id == id))
+            .or_else(|| {
+                self.settings
+                    .default_ai_provider_id
+                    .and_then(|id| self.ai_providers.iter().find(|p| p.config.id == id))
+            })
+            .or_else(|| self.ai_providers.first())
+    }
+
+    pub fn set_ai_subtab(&mut self, tab: AiSubTab, cx: &mut Context<Self>) {
+        self.ai_subtab = tab;
+        cx.notify();
+    }
+
+    pub fn open_ai_provider_settings(&mut self, cx: &mut Context<Self>) {
+        self.active_section = NavSection::AiAssistant;
+        self.ai_subtab = AiSubTab::Providers;
+        self.show_command_palette = false;
+        self.show_setup = false;
+        self.send(AppCommand::ListAiProviders);
+        cx.notify();
+    }
+
+    pub fn set_settings_subtab(&mut self, tab: SettingsSubTab, cx: &mut Context<Self>) {
+        self.settings_subtab = tab;
+        cx.notify();
+    }
+
+    pub fn focus_form_field(&mut self, field: FormField, cx: &mut Context<Self>) {
+        self.active_form_field = Some(field);
+        cx.notify();
+    }
+
+    fn active_form_text_mut(&mut self) -> Option<&mut String> {
+        match self.active_form_field? {
+            FormField::AiProviderName => Some(&mut self.ai_form_name),
+            FormField::AiProviderBaseUrl => Some(&mut self.ai_form_base_url),
+            FormField::AiProviderModel => Some(&mut self.ai_form_model),
+            FormField::AiProviderApiKey => Some(&mut self.ai_form_api_key),
+            FormField::AiChatPrompt => Some(&mut self.ai_chat_input),
+            FormField::TerminalDefaultShell => Some(&mut self.terminal_shell_input),
+        }
+    }
+
+    pub fn handle_form_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(field) = self.active_form_field else {
+            return;
+        };
+        let ks = &event.keystroke;
+        let cmd = ks.modifiers.control || ks.modifiers.platform;
+        let key = ks.key.as_str();
+
+        if cmd {
+            match key {
+                "v" => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                        let cleaned = if field == FormField::AiChatPrompt {
+                            text
+                        } else {
+                            text.replace(['\r', '\n'], "")
+                        };
+                        if let Some(buf) = self.active_form_text_mut() {
+                            buf.push_str(&cleaned);
+                        }
+                        cx.notify();
+                    }
+                    return;
+                }
+                "c" => {
+                    // Never copy hidden API key credentials to the clipboard.
+                    if field == FormField::AiProviderApiKey && !self.ai_form_show_key {
+                        return;
+                    }
+                    let text = match field {
+                        FormField::AiProviderName => self.ai_form_name.clone(),
+                        FormField::AiProviderBaseUrl => self.ai_form_base_url.clone(),
+                        FormField::AiProviderModel => self.ai_form_model.clone(),
+                        FormField::AiProviderApiKey => self.ai_form_api_key.clone(),
+                        FormField::AiChatPrompt => self.ai_chat_input.clone(),
+                        FormField::TerminalDefaultShell => self.terminal_shell_input.clone(),
+                    };
+                    if !text.is_empty() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    return;
+                }
+                "a" => {
+                    if let Some(buf) = self.active_form_text_mut() {
+                        buf.clear();
+                    }
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        match key {
+            "escape" => {
+                self.active_form_field = None;
+                cx.notify();
+            }
+            "backspace" => {
+                if let Some(buf) = self.active_form_text_mut() {
+                    buf.pop();
+                }
+                cx.notify();
+            }
+            "enter" => match field {
+                FormField::AiChatPrompt => {
+                    self.send_ai_prompt(cx);
+                }
+                FormField::TerminalDefaultShell => {
+                    self.save_terminal_shell_setting(cx);
+                }
+                _ => {
+                    self.save_ai_provider_form(cx);
+                }
+            },
+            _ => {
+                if !cmd
+                    && let Some(ch) = ks.key_char.as_deref()
+                    && !ch.is_empty()
+                    && let Some(buf) = self.active_form_text_mut()
+                {
+                    buf.push_str(ch);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    pub fn select_ai_provider_by_id(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.selected_ai_provider_id = Some(id);
+        if let Some(found) = self.ai_providers.iter().find(|p| p.config.id == id) {
+            self.ai_provider = found.config.kind;
+        }
+        self.send(AppCommand::SelectAiProviderById(id));
+        cx.notify();
+    }
+
+    pub fn start_new_ai_provider(&mut self, kind: AiProviderKind, cx: &mut Context<Self>) {
+        self.ai_editing_id = None;
+        self.ai_form_kind = kind;
+        self.ai_form_name = kind.label().to_string();
+        self.ai_form_base_url = kind.default_base_url().to_string();
+        self.ai_form_model = kind.default_model().to_string();
+        self.ai_form_api_key.clear();
+        self.ai_form_show_key = false;
+        self.ai_form_enabled = true;
+        self.active_form_field = Some(if kind.requires_api_key() {
+            FormField::AiProviderApiKey
+        } else {
+            FormField::AiProviderBaseUrl
+        });
+        cx.notify();
+    }
+
+    pub fn edit_ai_provider(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(status) = self.ai_providers.iter().find(|p| p.config.id == id) else {
+            return;
+        };
+        self.ai_editing_id = Some(id);
+        self.ai_form_kind = status.config.kind;
+        self.ai_form_name = status.config.name.clone();
+        self.ai_form_base_url = status
+            .config
+            .base_url
+            .clone()
+            .unwrap_or_else(|| status.config.kind.default_base_url().to_string());
+        self.ai_form_model = status.config.default_model.clone();
+        self.ai_form_api_key.clear();
+        self.ai_form_show_key = false;
+        self.ai_form_enabled = status.config.enabled;
+        self.active_form_field = Some(FormField::AiProviderModel);
+        cx.notify();
+    }
+
+    pub fn set_ai_form_model(&mut self, model: String, cx: &mut Context<Self>) {
+        self.ai_form_model = model;
+        cx.notify();
+    }
+
+    pub fn toggle_ai_form_show_key(&mut self, cx: &mut Context<Self>) {
+        self.ai_form_show_key = !self.ai_form_show_key;
+        cx.notify();
+    }
+
+    pub fn save_ai_provider_form(&mut self, cx: &mut Context<Self>) {
+        let id = self.ai_editing_id.unwrap_or_else(Uuid::new_v4);
+        let existing_secret_ref = self
+            .ai_providers
+            .iter()
+            .find(|p| p.config.id == id)
+            .map(|p| p.config.secret_ref.clone())
+            .unwrap_or_else(|| format!("droidforge_ai_{id}"));
+        let base_url = if self.ai_form_base_url.trim().is_empty() {
+            Some(self.ai_form_kind.default_base_url().to_string())
+        } else {
+            Some(self.ai_form_base_url.trim().to_string())
+        };
+        let config = AiProviderConfig {
+            id,
+            name: if self.ai_form_name.trim().is_empty() {
+                self.ai_form_kind.label().to_string()
+            } else {
+                self.ai_form_name.trim().to_string()
+            },
+            kind: self.ai_form_kind,
+            base_url,
+            default_model: if self.ai_form_model.trim().is_empty() {
+                self.ai_form_kind.default_model().to_string()
+            } else {
+                self.ai_form_model.trim().to_string()
+            },
+            secret_ref: existing_secret_ref,
+            enabled: self.ai_form_enabled,
+        };
+        let api_key = if self.ai_form_api_key.trim().is_empty() {
+            None
+        } else {
+            Some(self.ai_form_api_key.trim().to_string())
+        };
+        // Immediately wipe raw credential from UI state memory after dispatching to keyring.
+        self.ai_form_api_key.clear();
+        self.ai_form_show_key = false;
+        self.ai_editing_id = Some(id);
+        self.selected_ai_provider_id = Some(id);
+        self.ai_provider = config.kind;
+        self.status_message = format!("Saving AI provider '{}'...", config.name);
+        self.send(AppCommand::SaveAiProvider { config, api_key });
+        cx.notify();
+    }
+
+    pub fn delete_ai_provider(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if self.ai_editing_id == Some(id) {
+            self.ai_editing_id = None;
+        }
+        self.send(AppCommand::DeleteAiProvider { id });
+        cx.notify();
+    }
+
+    pub fn delete_ai_provider_key(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.send(AppCommand::DeleteAiProviderCredential { id });
+        cx.notify();
+    }
+
+    pub fn set_default_ai_provider(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.settings.default_ai_provider_id = Some(id);
+        self.selected_ai_provider_id = Some(id);
+        self.send(AppCommand::SetDefaultAiProvider { id });
+        cx.notify();
+    }
+
+    pub fn test_ai_provider(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Some(p) = self.ai_providers.iter_mut().find(|p| p.config.id == id) {
+            p.last_test_ok = None;
+            p.last_test_message = Some("Testing connection...".to_string());
+        }
+        self.send(AppCommand::TestAiProvider { id });
+        cx.notify();
+    }
+
+    pub fn refresh_ollama_models(&mut self, cx: &mut Context<Self>) {
+        let base_url = if self.ai_form_kind == AiProviderKind::Ollama
+            && !self.ai_form_base_url.trim().is_empty()
+        {
+            self.ai_form_base_url.trim().to_string()
+        } else {
+            self.ai_providers
+                .iter()
+                .find(|p| p.config.kind == AiProviderKind::Ollama)
+                .and_then(|p| p.config.base_url.clone())
+                .unwrap_or_else(|| AiProviderKind::Ollama.default_base_url().to_string())
+        };
+        self.ollama_models_status = Some(format!("Querying {base_url}/api/tags..."));
+        self.send(AppCommand::RefreshOllamaModels { base_url });
+        cx.notify();
+    }
+
+    pub fn toggle_ai_consent(&mut self, cx: &mut Context<Self>) {
+        self.ai_remote_consent = !self.ai_remote_consent;
+        cx.notify();
+    }
+
+    pub fn send_ai_prompt(&mut self, cx: &mut Context<Self>) {
+        let prompt = self.ai_chat_input.trim().to_string();
+        if prompt.is_empty() || self.ai_loading {
+            return;
+        }
+        let (pname, model) = self
+            .active_ai_status()
+            .map(|s| (s.config.name.clone(), s.config.default_model.clone()))
+            .unwrap_or_else(|| {
+                (
+                    self.ai_provider.label().to_string(),
+                    self.ai_provider.default_model().to_string(),
+                )
+            });
+        self.ai_chat_history.push(AiChatMessage {
+            role: "user".to_string(),
+            provider_name: pname,
+            model,
+            content: prompt.clone(),
+            timestamp: chrono::Utc::now(),
+        });
+        self.ai_chat_input.clear();
+        self.send(AppCommand::SendAiPrompt {
+            prompt,
+            context: String::new(),
+            user_consented: self.ai_remote_consent,
+        });
+        cx.notify();
+    }
+
+    pub fn clear_ai_chat(&mut self, cx: &mut Context<Self>) {
+        self.ai_chat_history.clear();
+        self.ai_last_response = None;
+        cx.notify();
+    }
+
+    pub fn copy_last_ai_response(&mut self, cx: &mut Context<Self>) {
+        if let Some(resp) = &self.ai_last_response {
+            cx.write_to_clipboard(ClipboardItem::new_string(resp.clone()));
+            self.status_message = "Copied AI response to clipboard".to_string();
+            cx.notify();
+        }
+    }
+
+    pub fn explain_selected_code(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.editor.active_tab() else {
+            self.status_message = "Open a file in the Editor first".to_string();
+            cx.notify();
+            return;
+        };
+        let label = tab.display_title();
+        let code = tab
+            .selected_text()
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| tab.content.chars().take(4000).collect());
+        let prompt =
+            format!("Explain this code from '{label}' and flag any Android bugs or improvements.");
+        self.ai_chat_history.push(AiChatMessage {
+            role: "user".to_string(),
+            provider_name: self.ai_provider.label().to_string(),
+            model: self
+                .active_ai_status()
+                .map(|s| s.config.default_model.clone())
+                .unwrap_or_default(),
+            content: prompt.clone(),
+            timestamp: chrono::Utc::now(),
+        });
+        self.active_section = NavSection::AiAssistant;
+        self.ai_subtab = AiSubTab::Chat;
+        self.send(AppCommand::SendAiPrompt {
+            prompt,
+            context: code,
+            user_consented: self.ai_remote_consent,
+        });
+        cx.notify();
+    }
+
+    pub fn explain_build_errors(&mut self, cx: &mut Context<Self>) {
+        let diagnostics_text = if self.build_diagnostics.is_empty() {
+            "No parsed compiler diagnostics available.".to_string()
+        } else {
+            self.build_diagnostics
+                .iter()
+                .map(|d| format!("{:?}: {}", d.severity, d.message))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        self.ai_chat_history.push(AiChatMessage {
+            role: "user".to_string(),
+            provider_name: self.ai_provider.label().to_string(),
+            model: self
+                .active_ai_status()
+                .map(|s| s.config.default_model.clone())
+                .unwrap_or_default(),
+            content: "Explain current Gradle build errors".to_string(),
+            timestamp: chrono::Utc::now(),
+        });
+        self.send(AppCommand::ExplainBuildErrors {
+            diagnostics_text,
+            user_consented: self.ai_remote_consent,
+        });
+        cx.notify();
+    }
+
+    pub fn analyze_logcat_crash(&mut self, cx: &mut Context<Self>) {
+        let mut recent_errs: Vec<_> = self
+            .logcat_entries
+            .iter()
+            .rev()
+            .filter(|e| e.is_crash || e.is_anr || e.level >= LogLevel::Error)
+            .take(25)
+            .collect();
+        recent_errs.reverse();
+        let excerpt = recent_errs
+            .into_iter()
+            .map(|e| {
+                format!(
+                    "{} {} {}: {}",
+                    e.timestamp_raw,
+                    e.level.short(),
+                    e.tag,
+                    e.message
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let logcat_excerpt = if excerpt.is_empty() {
+            "No recent crash or error Logcat entries captured.".to_string()
+        } else {
+            excerpt
+        };
+        self.ai_chat_history.push(AiChatMessage {
+            role: "user".to_string(),
+            provider_name: self.ai_provider.label().to_string(),
+            model: self
+                .active_ai_status()
+                .map(|s| s.config.default_model.clone())
+                .unwrap_or_default(),
+            content: "Analyze recent Logcat crash/error entries".to_string(),
+            timestamp: chrono::Utc::now(),
+        });
+        self.send(AppCommand::AnalyzeLogcatCrash {
+            logcat_excerpt,
+            user_consented: self.ai_remote_consent,
+        });
+        cx.notify();
+    }
+
+    pub fn cancel_ai_request(&mut self, cx: &mut Context<Self>) {
+        self.send(AppCommand::CancelAiRequest);
+        cx.notify();
+    }
+
+    pub fn persist_settings(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.settings.clone();
+        self.send(AppCommand::SaveSettings(snapshot));
+        cx.notify();
+    }
+
+    pub fn adjust_ai_timeout(&mut self, delta: i64, cx: &mut Context<Self>) {
+        let next = (self.settings.ai_request_timeout_secs as i64 + delta).clamp(10, 300) as u64;
+        self.settings.ai_request_timeout_secs = next;
+        self.persist_settings(cx);
+    }
+
+    pub fn adjust_device_refresh(&mut self, delta: i64, cx: &mut Context<Self>) {
+        let next = (self.settings.auto_refresh_devices_secs as i64 + delta).clamp(5, 120) as u64;
+        self.settings.auto_refresh_devices_secs = next;
+        self.persist_settings(cx);
+    }
+
+    pub fn adjust_logcat_capacity(&mut self, delta: i64, cx: &mut Context<Self>) {
+        let next =
+            (self.settings.logcat_buffer_capacity as i64 + delta).clamp(1_000, 100_000) as usize;
+        self.settings.logcat_buffer_capacity = next;
+        self.persist_settings(cx);
+    }
+
+    pub fn adjust_editor_font_size(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let next = (self.settings.editor_font_size as i32 + delta).clamp(10, 24) as u16;
+        self.settings.editor_font_size = next;
+        self.persist_settings(cx);
+    }
+
+    pub fn set_editor_tab_size(&mut self, size: usize, cx: &mut Context<Self>) {
+        self.settings.editor_tab_size = size;
+        self.persist_settings(cx);
+    }
+
+    pub fn toggle_editor_line_numbers(&mut self, cx: &mut Context<Self>) {
+        self.settings.editor_show_line_numbers = !self.settings.editor_show_line_numbers;
+        self.persist_settings(cx);
+    }
+
+    pub fn toggle_editor_word_wrap(&mut self, cx: &mut Context<Self>) {
+        self.settings.editor_word_wrap = !self.settings.editor_word_wrap;
+        self.persist_settings(cx);
+    }
+
+    pub fn toggle_editor_autosave(&mut self, cx: &mut Context<Self>) {
+        self.settings.editor_autosave = !self.settings.editor_autosave;
+        self.persist_settings(cx);
+    }
+
+    pub fn toggle_ui_compact(&mut self, cx: &mut Context<Self>) {
+        self.settings.ui_compact = !self.settings.ui_compact;
+        self.persist_settings(cx);
+    }
+
+    pub fn set_startup_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        self.settings.startup_section = section;
+        self.persist_settings(cx);
+    }
+
+    pub fn adjust_terminal_font_size(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let next = (self.settings.terminal_font_size as i32 + delta).clamp(10, 22) as u16;
+        self.settings.terminal_font_size = next;
+        self.persist_settings(cx);
+    }
+
+    pub fn save_terminal_shell_setting(&mut self, cx: &mut Context<Self>) {
+        let v = self.terminal_shell_input.trim();
+        self.settings.terminal_default_shell = if v.is_empty() {
+            None
+        } else {
+            Some(v.to_string())
+        };
+        self.persist_settings(cx);
+    }
+
+    pub fn browse_setting_path(&mut self, which: &'static str, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async move {
+            match which {
+                "sdk" => crate::dialogs::pick_directory("Select Android SDK Root"),
+                "jdk" => crate::dialogs::pick_directory("Select JDK Home Directory"),
+                "adb" => crate::dialogs::pick_executable("Select adb Executable"),
+                "emulator" => crate::dialogs::pick_executable("Select emulator Executable"),
+                "scrcpy" => crate::dialogs::pick_executable("Select scrcpy Executable"),
+                _ => None,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some(path) = task.await {
+                let _ = this.update(cx, |app, cx| {
+                    match which {
+                        "sdk" => app.settings.sdk_root_override = Some(path),
+                        "jdk" => app.settings.jdk_path_override = Some(path),
+                        "adb" => app.settings.adb_path_override = Some(path),
+                        "emulator" => app.settings.emulator_path_override = Some(path),
+                        "scrcpy" => app.settings.scrcpy_path_override = Some(path),
+                        _ => {}
+                    }
+                    app.persist_settings(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn clear_setting_path(&mut self, which: &'static str, cx: &mut Context<Self>) {
+        match which {
+            "sdk" => self.settings.sdk_root_override = None,
+            "jdk" => self.settings.jdk_path_override = None,
+            "adb" => self.settings.adb_path_override = None,
+            "emulator" => self.settings.emulator_path_override = None,
+            "scrcpy" => self.settings.scrcpy_path_override = None,
+            _ => {}
+        }
+        self.persist_settings(cx);
+    }
+
+    pub fn set_selected_module(&mut self, module: String, cx: &mut Context<Self>) {
+        self.selected_module = Some(module);
+        cx.notify();
+    }
+
+    pub fn active_module(&self) -> Option<String> {
+        self.selected_module.clone().or_else(|| {
+            self.active_project()
+                .and_then(|pr| pr.modules.first().cloned())
+        })
+    }
+
+    pub fn start_module_build(
+        &mut self,
+        target: BuildTarget,
+        deploy: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project_id) = self
+            .selected_project_id
+            .or_else(|| self.projects.first().map(|p| p.id))
+        else {
+            self.status_message = "Open an Android project first".to_string();
+            cx.notify();
+            return;
+        };
+        self.selected_build_target = target;
+        let module = self.active_module().unwrap_or_else(|| ":app".to_string());
+        let deploy_serial = if deploy {
+            self.selected_device_serial
+                .clone()
+                .or_else(|| self.devices.first().map(|d| d.serial.clone()))
+        } else {
+            None
+        };
+        self.build_diagnostics.clear();
+        self.send(AppCommand::StartModuleBuild {
+            project_id,
+            module,
+            target,
+            deploy_serial,
+        });
+        cx.notify();
+    }
+
+    pub fn copy_artifact_path(&mut self, cx: &mut Context<Self>) {
+        if let Some(art) = &self.last_build_artifact {
+            let path = art.path.display().to_string();
+            cx.write_to_clipboard(ClipboardItem::new_string(path));
+            self.status_message = format!("Copied path for {}", art.filename);
+            cx.notify();
+        }
+    }
+
+    pub fn open_artifact_folder(&mut self, cx: &mut Context<Self>) {
+        if let Some(art) = &self.last_build_artifact {
+            let path = art.path.clone();
+            self.send(AppCommand::OpenPathInOs { path });
+            cx.notify();
+        }
+    }
+
+    pub fn install_last_artifact(&mut self, cx: &mut Context<Self>) {
+        let Some(art) = self.last_build_artifact.clone() else {
+            return;
+        };
+        if art.is_aab {
+            self.status_message =
+                "AAB cannot be installed directly via adb install — convert with bundletool first."
+                    .to_string();
+            cx.notify();
+            return;
+        }
+        let Some(serial) = self
+            .selected_device_serial
+            .clone()
+            .or_else(|| self.devices.first().map(|d| d.serial.clone()))
+        else {
+            self.status_message = "No Android device connected".to_string();
+            cx.notify();
+            return;
+        };
+        self.send(AppCommand::InstallApk {
+            serial: serial.clone(),
+            apk_path: art.path,
+        });
+        self.status_message = format!("Installing {} on {serial}...", art.filename);
+        cx.notify();
+    }
+
+    pub fn set_build_platform_tab(&mut self, tab: BuildPlatformTab, cx: &mut Context<Self>) {
+        self.build_platform_tab = tab;
+        if tab == BuildPlatformTab::Ios && self.ios_capability.is_none() {
+            self.inspect_ios_environment(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn inspect_ios_environment(&mut self, cx: &mut Context<Self>) {
+        let project_root = self.active_project().map(|pr| pr.root_path.clone());
+        self.status_message = "Inspecting iOS / Xcode toolchain...".to_string();
+        self.send(AppCommand::InspectIosEnvironment { project_root });
+        cx.notify();
+    }
+
+    pub fn select_ios_scheme(&mut self, scheme: String, cx: &mut Context<Self>) {
+        self.ios_selected_scheme = Some(scheme);
+        cx.notify();
+    }
+
+    pub fn select_ios_config(&mut self, config: String, cx: &mut Context<Self>) {
+        self.ios_selected_config = config;
+        cx.notify();
+    }
+
+    pub fn select_ios_simulator(&mut self, udid: String, cx: &mut Context<Self>) {
+        self.ios_selected_sim_udid = Some(udid);
+        cx.notify();
+    }
+
+    pub fn start_ios_sim_build(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .ios_capability
+            .as_ref()
+            .is_some_and(|c| c.can_build_locally())
+        {
+            self.status_message = "iOS builds require macOS with Xcode installed".to_string();
+            cx.notify();
+            return;
+        }
+        let Some(project_root) = self
+            .ios_project
+            .as_ref()
+            .map(|p| p.root_path.clone())
+            .or_else(|| self.active_project().map(|p| p.root_path.clone()))
+        else {
+            self.status_message = "Open an iOS project directory first".to_string();
+            cx.notify();
+            return;
+        };
+        let Some(scheme) = self.ios_selected_scheme.clone().or_else(|| {
+            self.ios_project
+                .as_ref()
+                .and_then(|p| p.schemes.first().cloned())
+        }) else {
+            self.status_message = "No Xcode scheme detected — refresh iOS environment".to_string();
+            cx.notify();
+            return;
+        };
+        let Some(simulator_udid) = self.ios_selected_sim_udid.clone().or_else(|| {
+            self.ios_simulators
+                .iter()
+                .find(|s| s.is_available)
+                .map(|s| s.udid.clone())
+        }) else {
+            self.status_message = "No available iOS simulator detected".to_string();
+            cx.notify();
+            return;
+        };
+        let configuration = self.ios_selected_config.clone();
+        self.status_message = format!("Starting xcodebuild for {scheme} ({configuration})...");
+        self.send(AppCommand::StartIosSimulatorBuild {
+            project_root,
+            scheme,
+            configuration,
+            simulator_udid,
+        });
+        cx.notify();
+    }
+
+    pub fn start_ios_archive(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .ios_capability
+            .as_ref()
+            .is_some_and(|c| c.can_build_locally())
+        {
+            self.status_message = "iOS archiving requires macOS with Xcode and signing".to_string();
+            cx.notify();
+            return;
+        }
+        let Some(project_root) = self
+            .ios_project
+            .as_ref()
+            .map(|p| p.root_path.clone())
+            .or_else(|| self.active_project().map(|p| p.root_path.clone()))
+        else {
+            self.status_message = "Open an iOS project directory first".to_string();
+            cx.notify();
+            return;
+        };
+        let Some(scheme) = self.ios_selected_scheme.clone().or_else(|| {
+            self.ios_project
+                .as_ref()
+                .and_then(|p| p.schemes.first().cloned())
+        }) else {
+            self.status_message = "No Xcode scheme detected".to_string();
+            cx.notify();
+            return;
+        };
+        let configuration = if self.ios_selected_config == "Debug" {
+            "Release".to_string()
+        } else {
+            self.ios_selected_config.clone()
+        };
+        self.status_message = format!("Archiving {scheme} ({configuration})...");
+        self.send(AppCommand::StartIosArchive {
+            project_root,
+            scheme,
+            configuration,
+        });
+        cx.notify();
+    }
+
+    pub fn boot_ios_simulator(&mut self, cx: &mut Context<Self>) {
+        let Some(udid) = self.ios_selected_sim_udid.clone().or_else(|| {
+            self.ios_simulators
+                .iter()
+                .find(|s| s.is_available)
+                .map(|s| s.udid.clone())
+        }) else {
+            self.status_message = "No available iOS simulator selected".to_string();
+            cx.notify();
+            return;
+        };
+        self.status_message = format!("Booting iOS simulator {udid}...");
+        self.send(AppCommand::BootIosSimulator { udid });
+        cx.notify();
+    }
+
+    pub fn install_ios_sim_app(&mut self, cx: &mut Context<Self>) {
+        let Some(art) = self.ios_last_artifact.clone() else {
+            self.status_message = "Build a Simulator .app first".to_string();
+            cx.notify();
+            return;
+        };
+        let Some(udid) = self.ios_selected_sim_udid.clone().or_else(|| {
+            self.ios_simulators
+                .iter()
+                .find(|s| s.is_available)
+                .map(|s| s.udid.clone())
+        }) else {
+            self.status_message = "No available iOS simulator selected".to_string();
+            cx.notify();
+            return;
+        };
+        self.send(AppCommand::InstallIosSimulatorApp {
+            udid,
+            app_path: art.path,
+        });
+        self.status_message = format!("Installing {} onto simulator...", art.filename);
+        cx.notify();
+    }
+
+    pub fn open_ios_artifact_folder(&mut self, cx: &mut Context<Self>) {
+        if let Some(art) = &self.ios_last_artifact {
+            let path = art.path.clone();
+            self.send(AppCommand::OpenPathInOs { path });
+            cx.notify();
+        }
+    }
+
+    pub fn copy_ios_artifact_path(&mut self, cx: &mut Context<Self>) {
+        if let Some(art) = &self.ios_last_artifact {
+            let path = art.path.display().to_string();
+            cx.write_to_clipboard(ClipboardItem::new_string(path));
+            self.status_message = format!("Copied path for {}", art.filename);
+            cx.notify();
+        }
+    }
+
+    pub fn clear_output(&mut self, cx: &mut Context<Self>) {
+        self.output_lines.clear();
+        self.send(AppCommand::ClearOutput);
+        cx.notify();
+    }
+
+    fn drain_core_events(&mut self, cx: &mut Context<Self>) -> bool {
+        let pending: Vec<AppEvent> = {
+            let Some(core) = self.core.as_mut() else {
+                return false;
+            };
+            let mut events = Vec::new();
+            while let Ok(event) = core.events.try_recv() {
+                events.push(event);
+            }
+            events
+        };
+        let changed = !pending.is_empty();
+
+        for event in pending {
+            match event {
+                AppEvent::Initialized {
+                    readiness,
+                    devices,
+                    projects,
+                    recent_builds,
+                    settings,
+                } => {
+                    let readiness_ref = &*readiness;
+                    self.theme_mode = settings.theme;
+                    self.active_section = settings.startup_section;
+                    self.terminal_shell_input =
+                        settings.terminal_default_shell.clone().unwrap_or_default();
+                    self.selected_ai_provider_id = settings.default_ai_provider_id;
+                    self.settings = settings;
+                    self.selected_project_id = projects.first().map(|p| p.id);
+                    self.selected_device_serial = devices.first().map(|d| d.serial.clone());
+                    self.status_message = if readiness_ref.using_mock_backend {
+                        format!("Ready (Mock ADB) — {} device(s)", devices.len())
+                    } else if readiness_ref.adb.available {
+                        format!("Ready — {} device(s)", devices.len())
+                    } else {
+                        "Ready — ADB not detected".to_string()
+                    };
+                    self.readiness = Some(*readiness);
+                    self.devices = devices;
+                    self.projects = projects;
+                    self.recent_builds = recent_builds;
+                    self.refresh_project_files();
+                }
+                AppEvent::DevicesUpdated { adb, devices } => {
+                    self.status_message = if adb.is_mock {
+                        format!("Mock ADB: {} device(s)", devices.len())
+                    } else if adb.available {
+                        format!("ADB: {} device(s) connected", devices.len())
+                    } else {
+                        "ADB unavailable".to_string()
+                    };
+                    if self.selected_device_serial.is_none() {
+                        self.selected_device_serial = devices.first().map(|d| d.serial.clone());
+                    }
+                    if let Some(readiness) = self.readiness.as_mut() {
+                        readiness.using_mock_backend = adb.is_mock;
+                        readiness.adb = adb;
+                    }
+                    self.devices = devices;
+                }
+                AppEvent::ProjectsUpdated { projects } => {
+                    if self.selected_project_id.is_none() {
+                        self.selected_project_id = projects.first().map(|p| p.id);
+                    }
+                    self.projects = projects;
+                    self.refresh_project_files();
+                }
+                AppEvent::BuildStateChanged {
+                    is_building,
+                    active_record,
+                } => {
+                    self.is_building = is_building;
+                    if is_building {
+                        self.status_message = "Gradle build running...".to_string();
+                    } else if let Some(rec) = active_record {
+                        self.status_message =
+                            format!("Build {}: {}", rec.project_name, rec.status.label());
+                    }
+                }
+                AppEvent::BuildDiagnosticAdded { diagnostic } => {
+                    if self.build_diagnostics.len() < 200 {
+                        self.build_diagnostics.push(diagnostic);
+                    }
+                }
+                AppEvent::BuildHistoryUpdated { recent_builds } => {
+                    self.recent_builds = recent_builds;
+                }
+                AppEvent::BuildArtifactReady { artifact } => {
+                    self.status_message = format!(
+                        "Artifact ready: {} ({})",
+                        artifact.filename,
+                        artifact.signing_state.label()
+                    );
+                    self.last_build_artifact = Some(artifact);
+                }
+                AppEvent::IosEnvironmentUpdated {
+                    capability,
+                    project,
+                    simulators,
+                } => {
+                    self.status_message = capability.summary();
+                    self.ios_capability = Some(capability);
+                    if let Some(proj) = &project
+                        && (self.ios_selected_scheme.is_none()
+                            || !proj
+                                .schemes
+                                .iter()
+                                .any(|s| Some(s) == self.ios_selected_scheme.as_ref()))
+                    {
+                        self.ios_selected_scheme = proj.schemes.first().cloned();
+                    }
+                    self.ios_project = project;
+                    if self.ios_selected_sim_udid.is_none()
+                        || !simulators
+                            .iter()
+                            .any(|s| Some(&s.udid) == self.ios_selected_sim_udid.as_ref())
+                    {
+                        self.ios_selected_sim_udid = simulators
+                            .iter()
+                            .find(|s| s.is_available && s.is_booted())
+                            .or_else(|| simulators.iter().find(|s| s.is_available))
+                            .map(|s| s.udid.clone());
+                    }
+                    self.ios_simulators = simulators;
+                }
+                AppEvent::IosArtifactReady { artifact } => {
+                    self.status_message = format!(
+                        "iOS artifact ready: {} ({})",
+                        artifact.filename,
+                        artifact.kind.label()
+                    );
+                    self.ios_last_artifact = Some(artifact);
+                }
+                AppEvent::LogcatBatch { entries } => {
+                    if !self.logcat_paused {
+                        for entry in entries {
+                            if self.logcat_entries.len() >= MAX_UI_LOGCAT_LINES {
+                                self.logcat_entries.pop_front();
+                            }
+                            self.logcat_entries.push_back(entry);
+                        }
+                    }
+                }
+                AppEvent::LogcatStateChanged {
+                    streaming_serial,
+                    paused,
+                } => {
+                    self.logcat_streaming_serial = streaming_serial;
+                    self.logcat_paused = paused;
+                }
+                AppEvent::StreamingSessionsUpdated {
+                    sessions,
+                    scrcpy_version,
+                } => {
+                    self.streaming_sessions = sessions;
+                    if scrcpy_version.is_some() {
+                        self.scrcpy_version = scrcpy_version;
+                    }
+                }
+                AppEvent::AiProvidersUpdated {
+                    providers,
+                    default_provider_id,
+                } => {
+                    // Preserve last connection test status across refreshes for matching IDs.
+                    let prev = std::mem::take(&mut self.ai_providers);
+                    self.ai_providers = providers
+                        .into_iter()
+                        .map(|mut item| {
+                            if let Some(old) = prev.iter().find(|o| o.config.id == item.config.id) {
+                                item.last_test_ok = old.last_test_ok;
+                                item.last_test_message = old.last_test_message.clone();
+                            }
+                            item
+                        })
+                        .collect();
+                    self.settings.default_ai_provider_id = default_provider_id;
+                    if self.selected_ai_provider_id.is_none()
+                        || !self
+                            .ai_providers
+                            .iter()
+                            .any(|p| Some(p.config.id) == self.selected_ai_provider_id)
+                    {
+                        self.selected_ai_provider_id = default_provider_id
+                            .or_else(|| self.ai_providers.first().map(|p| p.config.id));
+                    }
+                    if let Some(active) = self.active_ai_status() {
+                        self.ai_provider = active.config.kind;
+                    }
+                }
+                AppEvent::AiProviderTestResult { id, ok, message } => {
+                    if let Some(p) = self.ai_providers.iter_mut().find(|p| p.config.id == id) {
+                        p.last_test_ok = Some(ok);
+                        p.last_test_message = Some(message.clone());
+                    }
+                    self.status_message = message;
+                }
+                AppEvent::OllamaModelsUpdated {
+                    base_url,
+                    models,
+                    error,
+                } => {
+                    if let Some(err) = error {
+                        self.ollama_models.clear();
+                        self.ollama_models_status = Some(err);
+                    } else {
+                        self.ollama_models_status =
+                            Some(format!("Found {} model(s) at {base_url}", models.len()));
+                        self.ollama_models = models;
+                    }
+                }
+                AppEvent::AiStateChanged { loading } => {
+                    self.ai_loading = loading;
+                }
+                AppEvent::AiResponseReceived {
+                    provider_name,
+                    model,
+                    response,
+                } => {
+                    self.ai_last_response = Some(response.clone());
+                    self.ai_chat_history.push(AiChatMessage {
+                        role: "assistant".to_string(),
+                        provider_name,
+                        model,
+                        content: response,
+                        timestamp: chrono::Utc::now(),
+                    });
+                }
+                AppEvent::TerminalOutput { chunk } => {
+                    self.terminal_output.push_str(&chunk);
+                    if self.terminal_output.len() > MAX_TERMINAL_OUTPUT_BYTES {
+                        let mut cut = self.terminal_output.len() - MAX_TERMINAL_OUTPUT_BYTES;
+                        while cut < self.terminal_output.len()
+                            && !self.terminal_output.is_char_boundary(cut)
+                        {
+                            cut += 1;
+                        }
+                        self.terminal_output.drain(..cut);
+                    }
+                }
+                AppEvent::TerminalStateChanged { active, shell } => {
+                    self.terminal_active = active;
+                    self.terminal_shell = shell.clone();
+                    if active {
+                        let label = shell.as_deref().unwrap_or("shell");
+                        self.status_message = format!("Terminal running ({label})");
+                    } else {
+                        self.status_message = "Terminal stopped".to_string();
+                    }
+                }
+                AppEvent::SettingsUpdated { settings } => {
+                    self.theme_mode = settings.theme;
+                    self.settings = settings;
+                }
+                AppEvent::ReadinessUpdated { readiness } => {
+                    self.readiness = Some(readiness);
+                }
+                AppEvent::OutputAppended { line } => {
+                    if self.output_lines.len() >= MAX_OUTPUT_LINES {
+                        self.output_lines.pop_front();
+                    }
+                    self.output_lines.push_back(line);
+                }
+                AppEvent::Error { context, message } => {
+                    self.last_error = Some(format!("{context}: {message}"));
+                    if self.output_lines.len() >= MAX_OUTPUT_LINES {
+                        self.output_lines.pop_front();
+                    }
+                    self.output_lines.push_back(OutputLogLine {
+                        timestamp: chrono::Utc::now(),
+                        source: context,
+                        severity: OutputSeverity::Error,
+                        message,
+                    });
+                }
+            }
+        }
+
+        if changed {
+            cx.notify();
+        }
+        true
+    }
+}
+
+impl Drop for DroidForgeApp {
+    fn drop(&mut self) {
+        if let Some(core) = &self.core {
+            core.send(AppCommand::Shutdown);
+        }
+    }
+}

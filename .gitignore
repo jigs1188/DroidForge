@@ -1,0 +1,10 @@
+# Cargo.lock is committed for this application (reproducible release builds).
+/target
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.pdb
+.idea/
+.DS_Store
+Thumbs.db
