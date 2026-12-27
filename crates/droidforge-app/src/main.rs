@@ -31,12 +31,16 @@ fn main() {
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+            if let Err(err) = cx.text_system().add_fonts(theme::load_bundled_fonts()) {
+                tracing::warn!("failed to register bundled studio fonts: {err}");
+            }
+
+            let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(960.0), px(640.0))),
+                window_min_size: Some(size(px(1024.0), px(660.0))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("DroidForge".into()),
+                    title: Some("DroidForge — Android Studio".into()),
                     appears_transparent: false,
                     traffic_light_position: None,
                 }),

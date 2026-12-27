@@ -282,12 +282,60 @@ fn render_chat_tab(
                 .flex_col()
                 .gap_2()
                 .child(if app.ai_chat_history.is_empty() {
+            let studio_prompts = [
+                (
+                    "ai-pre-compose",
+                    "Compose Screen",
+                    "Generate a Material 3 Jetpack Compose screen with ViewModel state hoisting and @Preview.",
+                ),
+                (
+                    "ai-pre-xml",
+                    "XML -> Compose",
+                    "Convert my current Android XML layout into idiomatic Jetpack Compose.",
+                ),
+                (
+                    "ai-pre-gradle",
+                    "Gradle Sync Fix",
+                    "Diagnose Gradle Kotlin DSL dependency & AGP version conflicts and suggest minimal fixes.",
+                ),
+                (
+                    "ai-pre-perf",
+                    "Coroutines Audit",
+                    "Audit Android ViewModel coroutine scopes and lifecycle safety for leaks or ANRs.",
+                ),
+            ];
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
                     div()
                         .text_xs()
                         .text_color(p.text_muted)
-                        .child("Select a configured provider, type a prompt below, or click Explain Build Errors / Analyze Logcat / Explain Editor Code.")
-                        .into_any_element()
-                } else {
+                        .child("Select a configured provider, pick an Android Studio starter prompt below, or type your own."),
+                )
+                .child(div().flex().flex_row().flex_wrap().gap_2().children(
+                    studio_prompts.into_iter().map(|(id, title, prompt)| {
+                        div()
+                            .id(id)
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_sm()
+                            .bg(p.bg_card)
+                            .border_1()
+                            .border_color(p.border)
+                            .hover(move |s| s.bg(p.bg_hover).border_color(p.accent))
+                            .text_xs()
+                            .text_color(p.text_primary)
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_ai_with_prompt(prompt, cx);
+                            }))
+                            .child(title)
+                    }),
+                ))
+                .into_any_element()
+        } else {
                     div()
                         .flex()
                         .flex_col()

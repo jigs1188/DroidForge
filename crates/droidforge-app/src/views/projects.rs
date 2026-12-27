@@ -1,12 +1,14 @@
-//! Projects workspace view showing parsed Gradle SDK metadata, modules, and project selection.
+//! Projects workspace view showing parsed Gradle SDK metadata, modules, monograms,
+//! project creation trigger, and 1-click Open in Editor.
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
+use crate::components::{ide_accent_btn, ide_btn, project_monogram};
 use crate::state::DroidForgeApp;
-use crate::theme::Palette;
+use crate::theme::{Palette, font, radius};
 
 pub fn render(
     app: &DroidForgeApp,
@@ -29,34 +31,48 @@ pub fn render(
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_lg().child("Projects"))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .text_lg()
+                                .text_color(p.text_primary)
+                                .child("Android Projects"),
+                        )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(p.text_muted)
-                                .child("Registered Android Gradle projects with parsed SDK levels and modules."),
+                                .child("Registered Android Gradle projects with parsed SDK levels, applicationId, and modules."),
                         ),
                 )
                 .child(
                     div()
-                        .id("proj-open-dialog")
-                        .px_3()
-                        .py_1p5()
-                        .rounded_sm()
-                        .bg(p.accent)
-                        .text_xs()
-                        .text_color(p.bg_panel)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| this.open_project_dialog(cx)))
-                        .child("Open Project Folder..."),
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(ide_accent_btn(
+                            "proj-new-wizard",
+                            "+ New Project",
+                            p.android,
+                            p.bg_app,
+                            cx,
+                            |this, cx| this.open_new_project_wizard(cx),
+                        ))
+                        .child(ide_btn(
+                            "proj-open-dialog",
+                            "Open Folder...",
+                            p,
+                            cx,
+                            |this, cx| this.open_project_dialog(cx),
+                        )),
                 ),
         )
         .child(
             div()
                 .flex_1()
                 .p_3()
-                .rounded_md()
-                .bg(p.bg_card)
+                .rounded(px(radius::CARD))
+                .bg(p.bg_sidebar)
                 .border_1()
                 .border_color(p.border)
                 .flex()
@@ -68,7 +84,7 @@ pub fn render(
                             .p_4()
                             .text_xs()
                             .text_color(p.text_muted)
-                            .child("No Android projects registered yet. Use `AppCommand::RegisterProject { path }` or `AppCommand::CreateProject(...)` to inspect or scaffold a Gradle project.")
+                            .child("No Android projects registered yet. Click + New Project to scaffold a Kotlin/Java Gradle app or Open Folder... to inspect an existing workspace.")
                             .into_any_element(),
                     ]
                 } else {
@@ -102,7 +118,7 @@ pub fn render(
 
                             div()
                                 .p_3()
-                                .rounded_sm()
+                                .rounded(px(radius::SM))
                                 .bg(if is_selected { p.bg_active } else { p.bg_panel })
                                 .border_1()
                                 .border_color(if is_selected { p.accent } else { p.border })
@@ -112,40 +128,56 @@ pub fn render(
                                 .justify_between()
                                 .child(
                                     div()
-                                        .id(gpui::SharedString::from(format!("sel-proj-{id}")))
+                                        .id(SharedString::from(format!("sel-proj-{id}")))
                                         .flex()
-                                        .flex_col()
-                                        .gap_0p5()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_3()
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.select_project(id, cx);
                                         }))
-                                        .child(div().text_sm().child(proj.name.clone()))
+                                        .child(project_monogram(&proj.name, 36.0, p))
                                         .child(
                                             div()
-                                                .text_xs()
-                                                .text_color(p.text_muted)
-                                                .child(proj.root_path.display().to_string()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.text_secondary)
-                                                .child(format!(
-                                                    "{} • {} • {} • {}",
-                                                    proj.language.label(),
-                                                    wrapper_status,
-                                                    proj.application_id
-                                                        .as_deref()
-                                                        .unwrap_or("No applicationId"),
-                                                    modules_summary
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.text_muted)
-                                                .child(sdk_summary),
+                                                .flex()
+                                                .flex_col()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_sm()
+                                                        .text_color(p.text_primary)
+                                                        .child(proj.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_family(font::MONO)
+                                                        .text_size(px(11.0))
+                                                        .text_color(p.text_muted)
+                                                        .child(proj.root_path.display().to_string()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(p.text_secondary)
+                                                        .child(format!(
+                                                            "{} • {} • {} • {}",
+                                                            proj.language.label(),
+                                                            wrapper_status,
+                                                            proj.application_id
+                                                                .as_deref()
+                                                                .unwrap_or("No applicationId"),
+                                                            modules_summary
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_family(font::MONO)
+                                                        .text_size(px(10.5))
+                                                        .text_color(p.text_muted)
+                                                        .child(sdk_summary),
+                                                ),
                                         ),
                                 )
                                 .child(
@@ -153,12 +185,22 @@ pub fn render(
                                         .flex()
                                         .flex_row()
                                         .gap_2()
+                                        .child(ide_accent_btn(
+                                            SharedString::from(format!("open-ed-{id}")),
+                                            "Open in Editor",
+                                            p.accent,
+                                            p.bg_editor,
+                                            cx,
+                                            move |this, cx| {
+                                                this.open_project_in_editor(id, cx);
+                                            },
+                                        ))
                                         .child(
                                             div()
-                                                .id(gpui::SharedString::from(format!("refresh-proj-{id}")))
+                                                .id(SharedString::from(format!("refresh-proj-{id}")))
                                                 .px_2()
                                                 .py_1()
-                                                .rounded_sm()
+                                                .rounded(px(radius::SM))
                                                 .bg(p.bg_card)
                                                 .border_1()
                                                 .border_color(p.border)
@@ -171,10 +213,10 @@ pub fn render(
                                         )
                                         .child(
                                             div()
-                                                .id(gpui::SharedString::from(format!("remove-proj-{id}")))
+                                                .id(SharedString::from(format!("remove-proj-{id}")))
                                                 .px_2()
                                                 .py_1()
-                                                .rounded_sm()
+                                                .rounded(px(radius::SM))
                                                 .bg(p.bg_card)
                                                 .border_1()
                                                 .border_color(p.border)

@@ -8,7 +8,8 @@ use droidforge_core::CoreHandle;
 use droidforge_domain::{
     AiChatMessage, AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand, AppEvent,
     AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, LogEntry, LogLevel, NavSection,
-    OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness, ThemeMode,
+    NewProjectRequest, OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness,
+    ThemeMode,
 };
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent};
 use uuid::Uuid;
@@ -56,6 +57,68 @@ pub enum SettingsSubTab {
     Appearance,
 }
 
+/// Active sub-tab on the Android Studio Welcome / Landing screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WelcomeTab {
+    Projects,
+    NewProject,
+    Customize,
+    Learn,
+}
+
+/// Android Studio project templates for the New Project wizard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectTemplate {
+    EmptyActivity,
+    EmptyViewsActivity,
+    BottomNavigationViews,
+    NoActivity,
+}
+
+impl ProjectTemplate {
+    pub const ALL: [Self; 4] = [
+        Self::EmptyActivity,
+        Self::EmptyViewsActivity,
+        Self::BottomNavigationViews,
+        Self::NoActivity,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::EmptyActivity => "Empty Activity",
+            Self::EmptyViewsActivity => "Empty Views Activity",
+            Self::BottomNavigationViews => "Bottom Navigation Views",
+            Self::NoActivity => "No Activity",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::EmptyActivity => "COMPOSE / KT",
+            Self::EmptyViewsActivity => "APPCOMPAT",
+            Self::BottomNavigationViews => "NAV TABS",
+            Self::NoActivity => "GRADLE",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::EmptyActivity => {
+                "Recommended starting point with a single MainActivity, Gradle Kotlin DSL, and Material theme."
+            }
+            Self::EmptyViewsActivity => {
+                "Classic Android Views scaffold with AppCompatActivity and XML activity_main layout."
+            }
+            Self::BottomNavigationViews => {
+                "Multi-destination scaffold prepared for Home, Dashboard, and Notifications screens."
+            }
+            Self::NoActivity => {
+                "Minimal Android application Gradle module without a default launcher Activity."
+            }
+        }
+    }
+}
+
 /// Active inline form text field receiving keyboard input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormField {
@@ -65,6 +128,11 @@ pub enum FormField {
     AiProviderApiKey,
     AiChatPrompt,
     TerminalDefaultShell,
+    WelcomeProjectSearch,
+    NewProjectName,
+    NewProjectPackage,
+    NewProjectParentDir,
+    CommandPaletteSearch,
 }
 
 /// Root view state owned by GPUI.
@@ -82,7 +150,17 @@ pub struct DroidForgeApp {
     pub terminal_shell: Option<String>,
     pub terminal_output: String,
     pub show_command_palette: bool,
+    pub palette_query: String,
     pub show_setup: bool,
+    pub welcome_tab: WelcomeTab,
+    pub project_search_query: String,
+    pub new_proj_template: ProjectTemplate,
+    pub new_proj_name: String,
+    pub new_proj_package: String,
+    pub new_proj_parent_dir: String,
+    pub new_proj_use_kotlin: bool,
+    pub new_proj_min_sdk: u32,
+    pub new_proj_creating: bool,
     pub editor: EditorWorkspace,
     pub editor_focus_handle: FocusHandle,
     pub editor_scroll_line: usize,
@@ -167,8 +245,16 @@ impl DroidForgeApp {
         })
         .detach();
 
+        let default_projects_dir = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("DroidForgeProjects")
+            .display()
+            .to_string();
+
         Self {
-            active_section: NavSection::Inspector,
+            active_section: NavSection::Overview,
             theme_mode: ThemeMode::Dark,
             sidebar_width: 240.0,
             output_height: 170.0,
@@ -181,7 +267,17 @@ impl DroidForgeApp {
             terminal_shell: None,
             terminal_output: String::new(),
             show_command_palette: false,
+            palette_query: String::new(),
             show_setup: false,
+            welcome_tab: WelcomeTab::Projects,
+            project_search_query: String::new(),
+            new_proj_template: ProjectTemplate::EmptyActivity,
+            new_proj_name: "MyApplication".to_string(),
+            new_proj_package: "com.example.myapplication".to_string(),
+            new_proj_parent_dir: default_projects_dir,
+            new_proj_use_kotlin: true,
+            new_proj_min_sdk: 26,
+            new_proj_creating: false,
             editor: EditorWorkspace::default(),
             editor_focus_handle: cx.focus_handle(),
             editor_scroll_line: 0,
@@ -268,6 +364,118 @@ impl DroidForgeApp {
 
     pub fn toggle_command_palette(&mut self, cx: &mut Context<Self>) {
         self.show_command_palette = !self.show_command_palette;
+        if self.show_command_palette {
+            self.palette_query.clear();
+            self.active_form_field = Some(FormField::CommandPaletteSearch);
+        } else if self.active_form_field == Some(FormField::CommandPaletteSearch) {
+            self.active_form_field = None;
+        }
+        cx.notify();
+    }
+
+    pub fn set_welcome_tab(&mut self, tab: WelcomeTab, cx: &mut Context<Self>) {
+        self.welcome_tab = tab;
+        self.active_section = NavSection::Overview;
+        self.show_setup = false;
+        cx.notify();
+    }
+
+    pub fn open_new_project_wizard(&mut self, cx: &mut Context<Self>) {
+        self.active_section = NavSection::Overview;
+        self.welcome_tab = WelcomeTab::NewProject;
+        self.show_setup = false;
+        self.active_form_field = Some(FormField::NewProjectName);
+        cx.notify();
+    }
+
+    pub fn set_new_proj_template(&mut self, tpl: ProjectTemplate, cx: &mut Context<Self>) {
+        self.new_proj_template = tpl;
+        cx.notify();
+    }
+
+    pub fn set_new_proj_kotlin(&mut self, use_kotlin: bool, cx: &mut Context<Self>) {
+        self.new_proj_use_kotlin = use_kotlin;
+        cx.notify();
+    }
+
+    pub fn set_new_proj_min_sdk(&mut self, min_sdk: u32, cx: &mut Context<Self>) {
+        self.new_proj_min_sdk = min_sdk;
+        cx.notify();
+    }
+
+    pub fn browse_new_project_dir(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async { crate::dialogs::pick_directory("Select Project Parent Folder") })
+                .await;
+            if let Some(path) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    app.new_proj_parent_dir = path.display().to_string();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn create_new_project(&mut self, cx: &mut Context<Self>) {
+        let name = self.new_proj_name.trim().to_string();
+        let pkg = self.new_proj_package.trim().to_string();
+        let parent_dir = PathBuf::from(self.new_proj_parent_dir.trim());
+        if name.is_empty() || !pkg.contains('.') {
+            self.status_message =
+                "Enter a valid project name and reverse-domain package (e.g. com.example.app)"
+                    .to_string();
+            cx.notify();
+            return;
+        }
+        self.new_proj_creating = true;
+        self.status_message = format!("Creating Android project '{name}'...");
+        self.send(AppCommand::CreateProject(NewProjectRequest {
+            parent_dir,
+            name,
+            package_name: pkg,
+            min_sdk: self.new_proj_min_sdk,
+            target_sdk: 35,
+            use_kotlin: self.new_proj_use_kotlin,
+        }));
+        cx.notify();
+    }
+
+    pub fn open_project_in_editor(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.selected_project_id = Some(id);
+        self.refresh_project_files();
+        self.show_left_explorer = true;
+        self.show_setup = false;
+        self.active_section = NavSection::Inspector;
+        if let Some(entry_file) = self
+            .project_files
+            .iter()
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == "MainActivity.kt" || n == "MainActivity.java")
+            })
+            .or_else(|| self.project_files.first())
+            .cloned()
+        {
+            let _ = self.editor.open_file(entry_file);
+            self.editor_scroll_line = 0;
+        }
+        if let Some(proj) = self.active_project() {
+            self.status_message = format!("Opened {} in Studio", proj.name);
+        }
+        cx.notify();
+    }
+
+    pub fn open_ai_with_prompt(&mut self, prompt: impl Into<String>, cx: &mut Context<Self>) {
+        self.active_section = NavSection::AiAssistant;
+        self.ai_subtab = AiSubTab::Chat;
+        self.show_setup = false;
+        self.show_command_palette = false;
+        self.ai_chat_input = prompt.into();
+        self.active_form_field = Some(FormField::AiChatPrompt);
         cx.notify();
     }
 
@@ -912,16 +1120,27 @@ impl DroidForgeApp {
             FormField::AiProviderApiKey => Some(&mut self.ai_form_api_key),
             FormField::AiChatPrompt => Some(&mut self.ai_chat_input),
             FormField::TerminalDefaultShell => Some(&mut self.terminal_shell_input),
+            FormField::WelcomeProjectSearch => Some(&mut self.project_search_query),
+            FormField::NewProjectName => Some(&mut self.new_proj_name),
+            FormField::NewProjectPackage => Some(&mut self.new_proj_package),
+            FormField::NewProjectParentDir => Some(&mut self.new_proj_parent_dir),
+            FormField::CommandPaletteSearch => Some(&mut self.palette_query),
         }
     }
 
     pub fn handle_form_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(field) = self.active_form_field else {
-            return;
-        };
         let ks = &event.keystroke;
         let cmd = ks.modifiers.control || ks.modifiers.platform;
         let key = ks.key.as_str();
+
+        if cmd && key == "k" {
+            self.toggle_command_palette(cx);
+            return;
+        }
+
+        let Some(field) = self.active_form_field else {
+            return;
+        };
 
         if cmd {
             match key {
@@ -951,6 +1170,11 @@ impl DroidForgeApp {
                         FormField::AiProviderApiKey => self.ai_form_api_key.clone(),
                         FormField::AiChatPrompt => self.ai_chat_input.clone(),
                         FormField::TerminalDefaultShell => self.terminal_shell_input.clone(),
+                        FormField::WelcomeProjectSearch => self.project_search_query.clone(),
+                        FormField::NewProjectName => self.new_proj_name.clone(),
+                        FormField::NewProjectPackage => self.new_proj_package.clone(),
+                        FormField::NewProjectParentDir => self.new_proj_parent_dir.clone(),
+                        FormField::CommandPaletteSearch => self.palette_query.clone(),
                     };
                     if !text.is_empty() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -971,6 +1195,7 @@ impl DroidForgeApp {
         match key {
             "escape" => {
                 self.active_form_field = None;
+                self.show_command_palette = false;
                 cx.notify();
             }
             "backspace" => {
@@ -985,6 +1210,24 @@ impl DroidForgeApp {
                 }
                 FormField::TerminalDefaultShell => {
                     self.save_terminal_shell_setting(cx);
+                }
+                FormField::NewProjectName
+                | FormField::NewProjectPackage
+                | FormField::NewProjectParentDir => {
+                    self.create_new_project(cx);
+                }
+                FormField::WelcomeProjectSearch => {
+                    self.active_form_field = None;
+                    cx.notify();
+                }
+                FormField::CommandPaletteSearch => {
+                    let q = self.palette_query.trim().to_lowercase();
+                    if let Some(sec) = NavSection::ALL
+                        .into_iter()
+                        .find(|s| s.label().to_lowercase().contains(&q))
+                    {
+                        self.navigate(sec, cx);
+                    }
                 }
                 _ => {
                     self.save_ai_provider_form(cx);
@@ -1458,7 +1701,11 @@ impl DroidForgeApp {
                 } => {
                     let readiness_ref = &*readiness;
                     self.theme_mode = settings.theme;
-                    self.active_section = settings.startup_section;
+                    self.active_section = if projects.is_empty() {
+                        NavSection::Overview
+                    } else {
+                        settings.startup_section
+                    };
                     self.terminal_shell_input =
                         settings.terminal_default_shell.clone().unwrap_or_default();
                     self.selected_ai_provider_id = settings.default_ai_provider_id;
@@ -1496,6 +1743,20 @@ impl DroidForgeApp {
                     self.devices = devices;
                 }
                 AppEvent::ProjectsUpdated { projects } => {
+                    let created_name = if self.new_proj_creating {
+                        self.new_proj_creating = false;
+                        Some(self.new_proj_name.trim().to_string())
+                    } else {
+                        None
+                    };
+                    if let Some(name) = created_name
+                        && let Some(created) = projects.iter().find(|p| p.name == name)
+                    {
+                        let created_id = created.id;
+                        self.projects = projects;
+                        self.open_project_in_editor(created_id, cx);
+                        continue;
+                    }
                     if self.selected_project_id.is_none() {
                         self.selected_project_id = projects.first().map(|p| p.id);
                     }
@@ -1652,6 +1913,7 @@ impl DroidForgeApp {
                     self.output_lines.push_back(line);
                 }
                 AppEvent::Error { context, message } => {
+                    self.new_proj_creating = false;
                     self.last_error = Some(format!("{context}: {message}"));
                     if self.output_lines.len() >= MAX_OUTPUT_LINES {
                         self.output_lines.pop_front();

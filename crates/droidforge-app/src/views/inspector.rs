@@ -1,8 +1,8 @@
-//! Central Code Editor view (JetBrains / Android Studio New UI style).
+//! Central Code Editor view (Android Studio Islands style).
 //!
-//! Full-bleed code surface on `p.bg_editor` with file-type tab badges,
-//! active tab accent bar, dedicated syntax colors, current-line highlight,
-//! and a purposeful empty state when no file is open.
+//! Full-bleed JetBrains Mono code surface on `p.bg_editor` with file-type tab badges,
+//! per-tab close button, active tab accent bar, dedicated syntax colors, current-line
+//! highlight, Explain with AI action, and a purposeful empty state when no file is open.
 
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -12,7 +12,7 @@ use gpui::{
 use crate::components::{empty_state_panel, file_type_badge, ide_btn};
 use crate::editor::{SyntaxTokenKind, tokenize_line};
 use crate::state::DroidForgeApp;
-use crate::theme::Palette;
+use crate::theme::{Palette, font};
 
 const VISIBLE_LINES: usize = 52;
 
@@ -24,6 +24,8 @@ pub fn render(
     let active_idx = app.editor.active_index;
     let active_tab = app.editor.active_tab();
     let scroll_line = app.editor_scroll_line;
+    let font_size = app.settings.editor_font_size as f32;
+    let show_line_numbers = app.settings.editor_show_line_numbers;
 
     div()
         .size_full()
@@ -33,7 +35,7 @@ pub fn render(
         .overflow_hidden()
         .child(
             div()
-                .h(px(32.0))
+                .h(px(34.0))
                 .px_2()
                 .flex()
                 .flex_row()
@@ -54,17 +56,19 @@ pub fn render(
                             let (badge, badge_color) = file_type_badge(&tab.path, p);
                             div()
                                 .id(SharedString::from(format!("ed-tab-{i}")))
-                                .h(px(28.0))
+                                .h(px(30.0))
                                 .px_2()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap_1p5()
-                                .rounded_sm()
+                                .rounded(px(4.0))
                                 .border_b_1()
                                 .border_color(if is_active { p.accent } else { p.bg_card })
                                 .bg(if is_active { p.bg_editor } else { p.bg_card })
-                                .hover(move |s| s.bg(if is_active { p.bg_editor } else { p.bg_hover }))
+                                .hover(move |s| {
+                                    s.bg(if is_active { p.bg_editor } else { p.bg_hover })
+                                })
                                 .text_xs()
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -73,13 +77,17 @@ pub fn render(
                                 .child(
                                     div()
                                         .px_1()
-                                        .rounded_sm()
+                                        .rounded(px(3.0))
                                         .bg(p.bg_floating)
+                                        .font_family(font::MONO)
+                                        .text_size(px(9.5))
                                         .text_color(badge_color)
                                         .child(badge),
                                 )
                                 .child(
                                     div()
+                                        .font_family(font::MONO)
+                                        .text_size(px(11.0))
                                         .text_color(if is_active {
                                             p.text_primary
                                         } else {
@@ -97,6 +105,19 @@ pub fn render(
                                 } else {
                                     div().into_any_element()
                                 })
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("ed-tab-x-{i}")))
+                                        .pl_1()
+                                        .text_xs()
+                                        .text_color(p.text_muted)
+                                        .hover(move |s| s.text_color(p.text_primary))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.close_editor_tab(i, cx);
+                                        }))
+                                        .child("×"),
+                                )
                         })),
                 )
                 .child(
@@ -118,6 +139,9 @@ pub fn render(
                         }))
                         .child(ide_btn("ed-redo", "Redo", p, cx, |this, cx| {
                             this.redo_active_tab(cx);
+                        }))
+                        .child(ide_btn("ed-ai", "Explain AI", p, cx, |this, cx| {
+                            this.explain_selected_code(cx);
                         }))
                         .child(ide_btn("ed-up", "Up", p, cx, |this, cx| {
                             this.scroll_editor(-15, cx);
@@ -153,7 +177,7 @@ pub fn render(
                     None => vec![
                         empty_state_panel(
                             "DF",
-                            p.accent,
+                            p.android,
                             "DroidForge Code Editor",
                             "Select a file in the Project Explorer or open a Kotlin, Java, XML, JSON, TOML, or Gradle file to start editing.",
                             crate::components::EmptyStateAction {
@@ -183,7 +207,8 @@ pub fn render(
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .text_xs()
+                            .font_family(font::MONO)
+                            .text_size(px(11.0))
                             .text_color(p.text_muted)
                             .child(tab.path.display().to_string())
                             .child(format!(
@@ -211,17 +236,18 @@ pub fn render(
                                     .bg(if is_current { p.bg_hover } else { p.bg_editor })
                                     .border_l_1()
                                     .border_color(if is_current { p.accent } else { p.bg_editor })
-                                    .text_xs()
-                                    .child(
+                                    .font_family(font::MONO)
+                                    .text_size(px(font_size))
+                                    .children(show_line_numbers.then(|| {
                                         div()
-                                            .w(px(36.0))
+                                            .w(px(38.0))
                                             .text_color(if is_current {
                                                 p.text_primary
                                             } else {
                                                 p.text_muted
                                             })
-                                            .child(format!("{line_no:>4}")),
-                                    )
+                                            .child(format!("{line_no:>4}"))
+                                    }))
                                     .child(
                                         div()
                                             .flex()

@@ -572,7 +572,7 @@ fn default_terminal_font_size() -> u16 {
 }
 
 fn default_startup_section() -> NavSection {
-    NavSection::Inspector
+    NavSection::Overview
 }
 
 /// Application-wide persisted settings.

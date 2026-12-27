@@ -1,21 +1,28 @@
-//! Android Studio / IntelliJ IDEA style desktop IDE shell.
+//! Android Studio New UI / Islands desktop IDE shell.
 //!
-//! Layout:
-//! 1. Main Menu Bar: File | Edit | View | Navigate | Code | Build | Run | Tools | Window | Help
-//! 2. Compact IDE Toolbar: Project | Run Config | Device | Run | Build | Search | SDK | Settings
-//! 3. 3-Pane Split Workspace: Project Explorer | Full-Bleed Editor / Active View | Right Tool Window
-//! 4. Bottom Tool Window Dock: Build | Logcat | Terminal | Problems | Event Log
-//! 5. Status Bar: Project | Status | Build Target | Encoding | Cursor | ADB | Devices | Version
+//! Two cohesive modes:
+//! 1. Welcome / Landing Mode (`NavSection::Overview`): full-bleed Android Studio Welcome Window
+//!    with left Studio rail, searchable recent projects, and New Project Wizard.
+//! 2. Full IDE Workspace Mode:
+//!    - Menu Bar & Main Studio Toolbar (Project Monogram, Build Target, Device, Android Emerald Run)
+//!    - Iconic Left Tool-Window Stripe (42px vertical rail) + collapsible Project Explorer
+//!    - Full-bleed Center Workspace / Code Editor
+//!    - Right Contextual Tool Window (Gradle, Device, AI)
+//!    - Bottom Tool-Window Dock (Build, Logcat, Terminal, Problems, Event Log) in JetBrains Mono
+//!    - Interactive Search Everywhere overlay (Ctrl+K)
 
 use droidforge_domain::{DeviceState, NavSection, OutputSeverity, ThemeMode};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::components::{empty_hint, file_type_badge, ide_accent_btn, ide_btn, kv_row};
-use crate::state::{BottomTab, DroidForgeApp, RightTab};
-use crate::theme::Palette;
+use crate::components::{
+    droid_forge_mark, empty_hint, file_type_badge, ide_accent_btn, ide_btn, keycap, kv_row,
+    project_monogram, studio_input_box,
+};
+use crate::state::{BottomTab, DroidForgeApp, FormField, RightTab};
+use crate::theme::{Palette, font, radius};
 use crate::views::{
     ai_assistant, build, devices, inspector, live_studio, logcat, overview, projects, sdk,
     settings, setup,
@@ -24,6 +31,7 @@ use crate::views::{
 impl Render for DroidForgeApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
+        let is_welcome = self.active_section == NavSection::Overview && !self.show_setup;
 
         div()
             .relative()
@@ -31,23 +39,30 @@ impl Render for DroidForgeApp {
             .flex()
             .flex_col()
             .bg(p.bg_app)
+            .font_family(font::UI)
             .text_color(p.text_primary)
+            .track_focus(&self.form_focus_handle)
+            .on_key_down(cx.listener(|this, event, _window, cx| {
+                this.handle_form_key_down(event, cx);
+            }))
             .child(render_menu_bar(self, p, cx))
-            .child(render_toolbar(self, p, cx))
-            .child(
+            .when(!is_welcome, |this| this.child(render_toolbar(self, p, cx)))
+            .child(if is_welcome {
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(overview::render(self, p, cx))
+                    .into_any_element()
+            } else {
                 div()
                     .flex_1()
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .when_some(
-                        if self.show_left_explorer {
-                            Some(())
-                        } else {
-                            None
-                        },
-                        |this, _| this.child(render_project_explorer(self, p, cx)),
-                    )
+                    .child(render_left_tool_stripe(self, p, cx))
+                    .when(self.show_left_explorer, |this| {
+                        this.child(render_project_explorer(self, p, cx))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -57,37 +72,23 @@ impl Render for DroidForgeApp {
                             .child(
                                 div()
                                     .flex_1()
-                                    .bg(p.bg_app)
+                                    .bg(p.bg_editor)
                                     .overflow_hidden()
                                     .child(render_workspace(self, p, cx)),
                             )
-                            .when_some(
-                                if self.show_output_panel {
-                                    Some(())
-                                } else {
-                                    None
-                                },
-                                |this, _| this.child(render_bottom_dock(self, p, cx)),
-                            ),
+                            .when(self.show_output_panel, |this| {
+                                this.child(render_bottom_dock(self, p, cx))
+                            }),
                     )
-                    .when_some(
-                        if self.show_right_panel {
-                            Some(())
-                        } else {
-                            None
-                        },
-                        |this, _| this.child(render_right_panel(self, p, cx)),
-                    ),
-            )
+                    .when(self.show_right_panel, |this| {
+                        this.child(render_right_panel(self, p, cx))
+                    })
+                    .into_any_element()
+            })
             .child(render_statusbar(self, p))
-            .when_some(
-                if self.show_command_palette {
-                    Some(())
-                } else {
-                    None
-                },
-                |this, _| this.child(render_command_palette(self, p, cx)),
-            )
+            .when(self.show_command_palette, |this| {
+                this.child(render_command_palette(self, p, cx))
+            })
     }
 }
 
@@ -104,7 +105,7 @@ fn menu_item(
         .px_2()
         .flex()
         .items_center()
-        .rounded_sm()
+        .rounded(px(4.0))
         .hover(move |s| s.bg(p.bg_hover).text_color(p.text_primary))
         .text_xs()
         .text_color(p.text_secondary)
@@ -114,77 +115,120 @@ fn menu_item(
 }
 
 fn render_menu_bar(
-    _app: &DroidForgeApp,
+    app: &DroidForgeApp,
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
+    let theme_label = match app.theme_mode {
+        ThemeMode::Dark => "Daylight",
+        ThemeMode::Light => "Obsidian",
+    };
+
     div()
-        .h(px(24.0))
-        .px_2()
+        .h(px(28.0))
+        .px_2p5()
         .flex()
         .flex_row()
         .items_center()
-        .gap_0p5()
+        .justify_between()
         .bg(p.bg_card)
         .border_b_1()
         .border_color(p.border)
         .child(
             div()
-                .pr_2()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_0p5()
+                .child(
+                    div()
+                        .id("mn-home-brand")
+                        .pr_2p5()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(NavSection::Overview, cx);
+                        }))
+                        .child(droid_forge_mark(18.0, p))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .text_color(p.text_primary)
+                                .child("DroidForge"),
+                        ),
+                )
+                .child(menu_item("mn-file", "File", p, cx, |t, cx| {
+                    t.open_project_dialog(cx);
+                }))
+                .child(menu_item("mn-new", "New Project", p, cx, |t, cx| {
+                    t.open_new_project_wizard(cx);
+                }))
+                .child(menu_item("mn-edit", "Edit", p, cx, |t, cx| {
+                    t.navigate(NavSection::Inspector, cx);
+                }))
+                .child(menu_item("mn-view", "View", p, cx, |t, cx| {
+                    t.toggle_left_explorer(cx);
+                }))
+                .child(menu_item("mn-nav", "Navigate", p, cx, |t, cx| {
+                    t.toggle_command_palette(cx);
+                }))
+                .child(menu_item("mn-code", "Code", p, cx, |t, cx| {
+                    t.save_active_tab(cx);
+                }))
+                .child(menu_item("mn-build", "Build", p, cx, |t, cx| {
+                    t.navigate(NavSection::BuildManager, cx);
+                }))
+                .child(menu_item("mn-run", "Run", p, cx, |t, cx| {
+                    t.build_and_deploy(cx);
+                }))
+                .child(menu_item("mn-tools", "Tools", p, cx, |t, cx| {
+                    t.navigate(NavSection::Devices, cx);
+                }))
+                .child(menu_item("mn-win", "Window", p, cx, |t, cx| {
+                    t.toggle_right_panel(cx);
+                }))
+                .child(menu_item("mn-help", "Setup", p, cx, |t, cx| {
+                    t.toggle_setup_view(cx);
+                })),
+        )
+        .child(
+            div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_1p5()
                 .child(
                     div()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .rounded_sm()
-                        .bg(p.accent)
+                        .id("mn-search-pill")
+                        .h(px(20.0))
+                        .px_2()
+                        .rounded(px(4.0))
+                        .bg(p.bg_floating)
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .hover(move |s| s.border_color(p.accent))
                         .flex()
+                        .flex_row()
                         .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(p.bg_editor)
-                        .child("D"),
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|t, _, _, cx| t.toggle_command_palette(cx)))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(p.text_muted)
+                                .child("Search Everywhere"),
+                        )
+                        .child(keycap("Ctrl+K", p)),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.text_primary)
-                        .child("DroidForge"),
-                ),
+                .child(menu_item("mn-theme", theme_label, p, cx, |t, cx| {
+                    t.toggle_theme(cx);
+                })),
         )
-        .child(menu_item("mn-file", "File", p, cx, |t, cx| {
-            t.open_project_dialog(cx);
-        }))
-        .child(menu_item("mn-edit", "Edit", p, cx, |t, cx| {
-            t.navigate(NavSection::Inspector, cx);
-        }))
-        .child(menu_item("mn-view", "View", p, cx, |t, cx| {
-            t.toggle_left_explorer(cx);
-        }))
-        .child(menu_item("mn-nav", "Navigate", p, cx, |t, cx| {
-            t.toggle_command_palette(cx);
-        }))
-        .child(menu_item("mn-code", "Code", p, cx, |t, cx| {
-            t.save_active_tab(cx);
-        }))
-        .child(menu_item("mn-build", "Build", p, cx, |t, cx| {
-            t.navigate(NavSection::BuildManager, cx);
-        }))
-        .child(menu_item("mn-run", "Run", p, cx, |t, cx| {
-            t.build_and_deploy(cx);
-        }))
-        .child(menu_item("mn-tools", "Tools", p, cx, |t, cx| {
-            t.navigate(NavSection::Devices, cx);
-        }))
-        .child(menu_item("mn-win", "Window", p, cx, |t, cx| {
-            t.toggle_right_panel(cx);
-        }))
-        .child(menu_item("mn-help", "Help", p, cx, |t, cx| {
-            t.toggle_setup_view(cx);
-        }))
 }
 
 fn flat_tb_item(
@@ -197,15 +241,16 @@ fn flat_tb_item(
     let label = label.into();
     div()
         .id(id)
-        .h(px(24.0))
-        .px_2()
+        .h(px(26.0))
+        .px_2p5()
         .flex()
         .items_center()
-        .rounded_sm()
+        .rounded(px(radius::SM))
         .bg(p.bg_floating)
         .border_1()
         .border_color(p.border_subtle)
         .hover(move |s| s.bg(p.bg_hover).border_color(p.border))
+        .font_weight(FontWeight::MEDIUM)
         .text_xs()
         .text_color(p.text_primary)
         .cursor_pointer()
@@ -218,8 +263,8 @@ fn render_toolbar(
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
-    let project_label = app
-        .active_project()
+    let active_proj = app.active_project();
+    let project_label = active_proj
         .map(|pr| pr.name.clone())
         .unwrap_or_else(|| "Open Project...".to_string());
     let device_label = app
@@ -230,14 +275,10 @@ fn render_toolbar(
         .or_else(|| app.devices.first().map(|d| d.display_name()))
         .unwrap_or_else(|| "No Device".to_string());
     let target_label = app.selected_build_target.label();
-    let theme_label = match app.theme_mode {
-        ThemeMode::Dark => "Light",
-        ThemeMode::Light => "Dark",
-    };
 
     div()
-        .h(px(36.0))
-        .px_2()
+        .h(px(40.0))
+        .px_3()
         .flex()
         .flex_row()
         .items_center()
@@ -251,9 +292,33 @@ fn render_toolbar(
                 .flex_row()
                 .items_center()
                 .gap_1p5()
-                .child(flat_tb_item("tb-proj", project_label, p, cx, |this, cx| {
-                    this.navigate(NavSection::Projects, cx);
-                }))
+                .child(
+                    div()
+                        .id("tb-proj")
+                        .h(px(26.0))
+                        .px_2()
+                        .rounded(px(radius::SM))
+                        .bg(p.bg_floating)
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .hover(move |s| s.bg(p.bg_hover).border_color(p.border))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(NavSection::Projects, cx);
+                        }))
+                        .children(active_proj.map(|pr| project_monogram(&pr.name, 18.0, p)))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .text_color(p.text_primary)
+                                .child(project_label),
+                        ),
+                )
                 .child(div().text_xs().text_color(p.border).child("/"))
                 .child(flat_tb_item(
                     "tb-target",
@@ -276,8 +341,12 @@ fn render_toolbar(
                 ))
                 .child(ide_accent_btn(
                     "tb-run",
-                    "Run",
-                    p.success,
+                    if app.is_building {
+                        "Building..."
+                    } else {
+                        "Run ▶"
+                    },
+                    p.android,
                     p.bg_app,
                     cx,
                     |this, cx| this.build_and_deploy(cx),
@@ -294,12 +363,12 @@ fn render_toolbar(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_1()
-                .child(flat_tb_item("tb-editor", "Editor", p, cx, |this, cx| {
-                    this.navigate(NavSection::Inspector, cx);
+                .gap_1p5()
+                .child(flat_tb_item("tb-welcome", "Welcome", p, cx, |this, cx| {
+                    this.navigate(NavSection::Overview, cx);
                 }))
-                .child(flat_tb_item("tb-search", "Search", p, cx, |this, cx| {
-                    this.toggle_command_palette(cx);
+                .child(flat_tb_item("tb-ai", "AI Studio", p, cx, |this, cx| {
+                    this.navigate(NavSection::AiAssistant, cx);
                 }))
                 .child(flat_tb_item("tb-sdk", "SDK", p, cx, |this, cx| {
                     this.navigate(NavSection::SdkManager, cx);
@@ -312,10 +381,168 @@ fn render_toolbar(
                     |this, cx| {
                         this.navigate(NavSection::Settings, cx);
                     },
+                )),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stripe_btn(
+    id: &'static str,
+    code: &'static str,
+    active: bool,
+    tint: gpui::Hsla,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(30.0))
+        .h(px(30.0))
+        .rounded(px(radius::SM))
+        .bg(if active { p.bg_active } else { p.bg_sidebar })
+        .border_1()
+        .border_color(if active { p.accent } else { p.bg_sidebar })
+        .hover(move |s| s.bg(if active { p.bg_active } else { p.bg_hover }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(font::MONO)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(10.0))
+        .text_color(if active { tint } else { p.text_secondary })
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(code)
+}
+
+fn render_left_tool_stripe(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
+    div()
+        .w(px(42.0))
+        .py_2()
+        .bg(p.bg_sidebar)
+        .border_r_1()
+        .border_color(p.border)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1p5()
+                .child(stripe_btn(
+                    "st-explorer",
+                    "EX",
+                    app.show_left_explorer,
+                    p.accent,
+                    p,
+                    cx,
+                    |this, cx| this.toggle_left_explorer(cx),
                 ))
-                .child(flat_tb_item("tb-theme", theme_label, p, cx, |this, cx| {
-                    this.toggle_theme(cx);
-                })),
+                .child(stripe_btn(
+                    "st-editor",
+                    "ED",
+                    app.active_section == NavSection::Inspector && !app.show_setup,
+                    p.accent,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::Inspector, cx),
+                ))
+                .child(stripe_btn(
+                    "st-projects",
+                    "PR",
+                    app.active_section == NavSection::Projects,
+                    p.android,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::Projects, cx),
+                ))
+                .child(stripe_btn(
+                    "st-devices",
+                    "DV",
+                    app.active_section == NavSection::Devices,
+                    p.android,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::Devices, cx),
+                ))
+                .child(stripe_btn(
+                    "st-build",
+                    "BL",
+                    app.active_section == NavSection::BuildManager,
+                    p.warning,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::BuildManager, cx),
+                ))
+                .child(stripe_btn(
+                    "st-logcat",
+                    "LC",
+                    app.active_section == NavSection::Logcat,
+                    p.cyan,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::Logcat, cx),
+                ))
+                .child(stripe_btn(
+                    "st-mirror",
+                    "LS",
+                    app.active_section == NavSection::LiveStudio,
+                    p.cyan,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::LiveStudio, cx),
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1p5()
+                .child(stripe_btn(
+                    "st-sdk",
+                    "SD",
+                    app.active_section == NavSection::SdkManager,
+                    p.android,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::SdkManager, cx),
+                ))
+                .child(stripe_btn(
+                    "st-ai",
+                    "AI",
+                    app.active_section == NavSection::AiAssistant,
+                    p.purple,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::AiAssistant, cx),
+                ))
+                .child(stripe_btn(
+                    "st-welcome",
+                    "HM",
+                    false,
+                    p.android,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::Overview, cx),
+                ))
+                .child(stripe_btn(
+                    "st-settings",
+                    "ST",
+                    app.active_section == NavSection::Settings,
+                    p.text_primary,
+                    p,
+                    cx,
+                    |this, cx| this.navigate(NavSection::Settings, cx),
+                )),
         )
 }
 
@@ -339,15 +566,21 @@ fn render_project_explorer(
         .border_color(p.border)
         .child(
             div()
-                .h(px(28.0))
-                .px_2()
+                .h(px(30.0))
+                .px_2p5()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .border_b_1()
                 .border_color(p.border)
-                .child(div().text_xs().text_color(p.text_primary).child(project_name))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child(project_name),
+                )
                 .child(
                     div()
                         .flex()
@@ -359,6 +592,7 @@ fn render_project_explorer(
                             div()
                                 .id("exp-open")
                                 .cursor_pointer()
+                                .hover(move |s| s.text_color(p.text_primary))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_project_dialog(cx);
                                 }))
@@ -368,6 +602,7 @@ fn render_project_explorer(
                             div()
                                 .id("exp-narrow")
                                 .cursor_pointer()
+                                .hover(move |s| s.text_color(p.text_primary))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.resize_sidebar(-24.0, cx);
                                 }))
@@ -377,6 +612,7 @@ fn render_project_explorer(
                             div()
                                 .id("exp-wide")
                                 .cursor_pointer()
+                                .hover(move |s| s.text_color(p.text_primary))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.resize_sidebar(24.0, cx);
                                 }))
@@ -387,7 +623,7 @@ fn render_project_explorer(
         .child(
             div()
                 .flex_1()
-                .p_1()
+                .p_1p5()
                 .flex()
                 .flex_col()
                 .gap_0p5()
@@ -395,7 +631,7 @@ fn render_project_explorer(
                 .children(if app.project_files.is_empty() {
                     vec![
                         empty_hint(
-                            "No project loaded. Click Open above to open an Android Gradle directory.",
+                            "No project loaded. Open an Android Gradle project or create one from Welcome.",
                             p,
                         )
                         .into_any_element(),
@@ -422,21 +658,32 @@ fn render_project_explorer(
                             div()
                                 .id(SharedString::from(format!("sb-file-{i}")))
                                 .px_1p5()
-                                .py_0p5()
-                                .rounded_sm()
+                                .py_1()
+                                .rounded(px(4.0))
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap_1p5()
                                 .bg(if is_open { p.bg_active } else { p.bg_sidebar })
+                                .hover(move |s| {
+                                    s.bg(if is_open { p.bg_active } else { p.bg_hover })
+                                })
                                 .text_xs()
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_project_file(path_owned.clone(), cx);
                                 }))
-                                .child(div().text_color(badge_color).child(badge))
                                 .child(
                                     div()
+                                        .font_family(font::MONO)
+                                        .text_size(px(10.0))
+                                        .text_color(badge_color)
+                                        .child(badge),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(font::MONO)
+                                        .text_size(px(11.0))
                                         .text_color(if is_open {
                                             p.text_primary
                                         } else {
@@ -461,12 +708,17 @@ fn right_tab_btn(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .h(px(28.0))
-        .px_2()
+        .h(px(30.0))
+        .px_2p5()
         .flex()
         .items_center()
         .border_b_1()
         .border_color(if active { p.accent } else { p.bg_card })
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .text_xs()
         .text_color(if active { p.text_primary } else { p.text_muted })
         .cursor_pointer()
@@ -487,7 +739,7 @@ fn render_right_panel(
         .count();
 
     div()
-        .w(px(256.0))
+        .w(px(264.0))
         .flex()
         .flex_col()
         .bg(p.bg_sidebar)
@@ -495,8 +747,8 @@ fn render_right_panel(
         .border_color(p.border)
         .child(
             div()
-                .h(px(28.0))
-                .px_1()
+                .h(px(30.0))
+                .px_1p5()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -537,9 +789,10 @@ fn render_right_panel(
                 .child(
                     div()
                         .id("rt-close")
-                        .px_1()
+                        .px_1p5()
                         .text_xs()
                         .text_color(p.text_muted)
+                        .hover(move |s| s.text_color(p.text_primary))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx)))
                         .child("×"),
@@ -548,7 +801,7 @@ fn render_right_panel(
         .child(
             div()
                 .flex_1()
-                .p_2()
+                .p_2p5()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -609,7 +862,7 @@ fn render_right_panel(
                             p,
                         )
                         .into_any_element(),
-                        kv_row("Online", format!("{online}"), p.success, p).into_any_element(),
+                        kv_row("Online", format!("{online}"), p.android, p).into_any_element(),
                         kv_row(
                             "Backend",
                             if app.settings.use_mock_adb_when_unavailable {
@@ -620,7 +873,7 @@ fn render_right_panel(
                             if app.settings.use_mock_adb_when_unavailable {
                                 p.warning
                             } else {
-                                p.success
+                                p.android
                             },
                             p,
                         )
@@ -635,8 +888,8 @@ fn render_right_panel(
                             .map(|s| s.config.default_model.clone())
                             .unwrap_or_else(|| app.ai_provider.default_model().to_string());
                         let key_status = match active {
-                            Some(s) if s.config.kind.is_local() => ("Local", p.success),
-                            Some(s) if s.has_api_key => ("Key configured", p.success),
+                            Some(s) if s.config.kind.is_local() => ("Local", p.android),
+                            Some(s) if s.has_api_key => ("Key configured", p.android),
                             _ => ("Key missing", p.warning),
                         };
                         vec![
@@ -651,7 +904,7 @@ fn render_right_panel(
                                     "Off"
                                 },
                                 if app.ai_remote_consent {
-                                    p.success
+                                    p.android
                                 } else {
                                     p.text_muted
                                 },
@@ -700,55 +953,51 @@ fn render_workspace(
     if app.show_setup {
         return div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(setup::render(app, p, cx))
             .into_any_element();
     }
     match app.active_section {
         NavSection::Inspector => inspector::render(app, p, cx).into_any_element(),
-        NavSection::Overview => div()
-            .size_full()
-            .p_3()
-            .child(overview::render(app, p, cx))
-            .into_any_element(),
+        NavSection::Overview => overview::render(app, p, cx).into_any_element(),
         NavSection::Projects => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(projects::render(app, p, cx))
             .into_any_element(),
         NavSection::Devices => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(devices::render(app, p, cx))
             .into_any_element(),
         NavSection::BuildManager => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(build::render(app, p, cx))
             .into_any_element(),
         NavSection::Logcat => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(logcat::render(app, p, cx))
             .into_any_element(),
         NavSection::LiveStudio => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(live_studio::render(app, p, cx))
             .into_any_element(),
         NavSection::AiAssistant => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(ai_assistant::render(app, p, cx))
             .into_any_element(),
         NavSection::SdkManager => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(sdk::render(app, p, cx))
             .into_any_element(),
         NavSection::Settings => div()
             .size_full()
-            .p_3()
+            .p_4()
             .child(settings::render(app, p, cx))
             .into_any_element(),
     }
@@ -765,12 +1014,17 @@ fn dock_tab(
     let label = label.into();
     div()
         .id(id)
-        .h(px(26.0))
+        .h(px(28.0))
         .px_2p5()
         .flex()
         .items_center()
         .border_b_1()
         .border_color(if active { p.accent } else { p.bg_card })
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .text_xs()
         .text_color(if active { p.text_primary } else { p.text_muted })
         .cursor_pointer()
@@ -813,7 +1067,7 @@ fn render_bottom_dock(
         .border_color(p.border)
         .child(
             div()
-                .h(px(26.0))
+                .h(px(28.0))
                 .px_2()
                 .flex()
                 .flex_row()
@@ -888,7 +1142,7 @@ fn render_bottom_dock(
                                 div()
                                     .id("term-start")
                                     .cursor_pointer()
-                                    .text_color(p.success)
+                                    .text_color(p.android)
                                     .on_click(cx.listener(|this, _, _, cx| this.start_terminal(cx)))
                                     .child("Start")
                                     .into_any_element()
@@ -957,6 +1211,7 @@ fn render_bottom_dock(
             div()
                 .flex_1()
                 .p_2()
+                .font_family(font::MONO)
                 .flex()
                 .flex_col()
                 .gap_0p5()
@@ -967,12 +1222,12 @@ fn render_bottom_dock(
                         .map(|entry| {
                             let color = match entry.severity {
                                 OutputSeverity::Info => p.text_secondary,
-                                OutputSeverity::Success => p.success,
+                                OutputSeverity::Success => p.android,
                                 OutputSeverity::Warn => p.warning,
                                 OutputSeverity::Error => p.danger,
                             };
                             div()
-                                .text_xs()
+                                .text_size(px(11.0))
                                 .text_color(color)
                                 .child(format!(
                                     "[{}] [{}] {}",
@@ -994,7 +1249,7 @@ fn render_bottom_dock(
                                 .into_iter()
                                 .map(|e| {
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.0))
                                         .text_color(if e.is_crash || e.is_anr {
                                             p.danger
                                         } else {
@@ -1030,7 +1285,7 @@ fn render_bottom_dock(
                                 .into_iter()
                                 .map(|line| {
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.0))
                                         .text_color(p.text_primary)
                                         .child(line)
                                         .into_any_element()
@@ -1046,7 +1301,7 @@ fn render_bottom_dock(
                                 .into_iter()
                                 .map(|d| {
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.0))
                                         .text_color(p.warning)
                                         .child(format!("{:?}: {}", d.severity, d.message))
                                         .into_any_element()
@@ -1060,7 +1315,7 @@ fn render_bottom_dock(
 
 fn render_statusbar(app: &DroidForgeApp, p: Palette) -> impl IntoElement {
     let adb_label = match &app.readiness {
-        Some(r) if r.using_mock_backend => "ADB: Mock (Settings)",
+        Some(r) if r.using_mock_backend => "ADB: Mock",
         Some(r) if r.adb.available => "ADB: Ready",
         Some(_) => "ADB: Missing",
         None => "ADB: Probing",
@@ -1075,8 +1330,8 @@ fn render_statusbar(app: &DroidForgeApp, p: Palette) -> impl IntoElement {
         .unwrap_or_else(|| "UTF-8".to_string());
 
     div()
-        .h(px(22.0))
-        .px_2()
+        .h(px(24.0))
+        .px_3()
         .flex()
         .flex_row()
         .items_center()
@@ -1084,7 +1339,8 @@ fn render_statusbar(app: &DroidForgeApp, p: Palette) -> impl IntoElement {
         .bg(p.bg_statusbar)
         .border_t_1()
         .border_color(p.border)
-        .text_xs()
+        .font_family(font::MONO)
+        .text_size(px(10.5))
         .text_color(p.text_secondary)
         .child(app.status_message.clone())
         .child(
@@ -1100,35 +1356,53 @@ fn render_statusbar(app: &DroidForgeApp, p: Palette) -> impl IntoElement {
 }
 
 fn render_command_palette(
-    _app: &DroidForgeApp,
+    app: &DroidForgeApp,
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
+    let q = app.palette_query.trim().to_lowercase();
+    let matching_sections: Vec<_> = NavSection::ALL
+        .into_iter()
+        .filter(|s| q.is_empty() || s.label().to_lowercase().contains(&q))
+        .collect();
+    let matching_files: Vec<_> = app
+        .project_files
+        .iter()
+        .filter(|path| {
+            q.is_empty()
+                || path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&q)
+        })
+        .take(6)
+        .cloned()
+        .collect();
+
     div()
         .absolute()
-        .top(px(62.0))
-        .left(px(300.0))
-        .w(px(360.0))
-        .p_2()
-        .rounded_sm()
+        .top(px(52.0))
+        .left(px(360.0))
+        .w(px(460.0))
+        .p_3()
+        .rounded(px(radius::CARD))
         .bg(p.bg_card)
         .border_1()
         .border_color(p.accent)
         .flex()
         .flex_col()
-        .gap_0p5()
+        .gap_2()
         .child(
             div()
-                .px_2()
-                .pb_1()
-                .border_b_1()
-                .border_color(p.border)
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_xs()
                         .text_color(p.text_primary)
                         .child("Search Everywhere"),
@@ -1138,23 +1412,99 @@ fn render_command_palette(
                         .id("palette-close")
                         .text_xs()
                         .text_color(p.text_muted)
+                        .hover(move |s| s.text_color(p.text_primary))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_command_palette(cx)))
-                        .child("Close"),
+                        .child("Esc to close"),
                 ),
         )
-        .children(NavSection::ALL.into_iter().map(|section| {
+        .child(studio_input_box(
+            "pal-search-input",
+            &app.palette_query,
+            "Type to jump to any IDE view or project file...",
+            app.active_form_field == Some(FormField::CommandPaletteSearch),
+            p,
+            cx,
+            FormField::CommandPaletteSearch,
+        ))
+        .child(
+            div()
+                .text_size(px(10.0))
+                .text_color(p.text_muted)
+                .child("IDE Views & Actions"),
+        )
+        .children(matching_sections.into_iter().map(|section| {
             let pid = format!("pal-{}", section.label().to_lowercase().replace(' ', "-"));
             div()
                 .id(SharedString::from(pid))
-                .px_2()
-                .py_1()
-                .rounded_sm()
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(radius::SM))
                 .bg(p.bg_sidebar)
+                .hover(move |s| s.bg(p.bg_hover))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .text_xs()
                 .text_color(p.text_primary)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(section, cx)))
                 .child(section.label())
+                .child(
+                    div()
+                        .font_family(font::MONO)
+                        .text_size(px(10.0))
+                        .text_color(p.text_muted)
+                        .child(section.status_tag()),
+                )
         }))
+        .when(!matching_files.is_empty(), |this| {
+            this.child(
+                div()
+                    .pt_1()
+                    .text_size(px(10.0))
+                    .text_color(p.text_muted)
+                    .child("Project Files"),
+            )
+            .children(matching_files.into_iter().enumerate().map(|(i, path)| {
+                let (badge, badge_color) = file_type_badge(&path, p);
+                let label = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                let path_owned = path.clone();
+                div()
+                    .id(SharedString::from(format!("pal-file-{i}")))
+                    .px_2p5()
+                    .py_1()
+                    .rounded(px(radius::SM))
+                    .bg(p.bg_sidebar)
+                    .hover(move |s| s.bg(p.bg_hover))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_command_palette = false;
+                        this.open_project_file(path_owned.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .font_family(font::MONO)
+                            .text_size(px(10.0))
+                            .text_color(badge_color)
+                            .child(badge),
+                    )
+                    .child(
+                        div()
+                            .font_family(font::MONO)
+                            .text_xs()
+                            .text_color(p.text_primary)
+                            .child(label),
+                    )
+            }))
+        })
 }
