@@ -105,17 +105,19 @@ Executable target: `droidforge`
 
 ## 5. Publishing and downloading releases
 
-The GitHub Actions workflow builds these assets:
+The GitHub Actions workflow (`Release Build`) builds these assets across platforms when CI runners execute on tagged releases (`v*`):
 
-| Platform | Release asset |
-|---|---|
-| Windows Setup | `DroidForge-Setup-x64.exe` |
-| Windows portable | `droidforge-windows-x64.exe` |
-| Linux x64 | `droidforge-linux-x64` |
-| macOS ARM64 | `droidforge-macos-arm64` |
-| macOS x64 | `droidforge-macos-x64` |
+| Platform | Asset name | Availability |
+|---|---|---|
+| Windows portable | `droidforge-windows-x64.exe` | [GitHub Releases](https://github.com/jigs1188/DroidForge/releases) |
+| Windows Setup (Inno Setup) | `DroidForge-Setup-x64.exe` | CI tag builds (`publish-release` job) |
+| Linux x64 | `droidforge-linux-x64` | CI tag builds (`publish-release` job) |
+| macOS ARM64 | `droidforge-macos-arm64` | CI tag builds (`publish-release` job) |
+| macOS x64 | `droidforge-macos-x64` | CI tag builds (`publish-release` job) |
 
-After reviewing CI on `main`, create and push a version tag to trigger a public release:
+Check the [GitHub Releases page](https://github.com/jigs1188/DroidForge/releases) to see which platform binaries and `SHA256SUMS.txt` files are currently attached. If your platform asset is not attached yet, build directly from source in Section 4 above.
+
+After reviewing CI on `main`, create and push a version tag to trigger the automated cross-platform release workflow:
 
 ```bash
 git tag v0.1.0

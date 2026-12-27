@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use droidforge_domain::{AiProviderConfig, AiProviderKind};
+use droidforge_domain::{AiModelInfo, AiProviderConfig, AiProviderKind};
 use droidforge_persistence::SecretStore;
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -34,10 +34,65 @@ pub enum AiError {
     },
     #[error("network error: {0}")]
     Network(String),
+    #[error("invalid provider endpoint URL: {0}")]
+    InvalidUrl(String),
     #[error("invalid response format from provider: {0}")]
     InvalidResponse(String),
     #[error("secret store error: {0}")]
     SecretStore(#[from] droidforge_persistence::PersistenceError),
+}
+
+/// Strip Google Gemini's optional `models/` resource prefix so URLs never double `models/models/`.
+pub fn normalize_gemini_model_id(model: &str) -> &str {
+    let trimmed = model.trim();
+    trimmed.strip_prefix("models/").unwrap_or(trimmed)
+}
+
+/// Validate an AI endpoint URL and enforce HTTPS whenever API credentials are sent to non-loopback hosts.
+pub fn validate_provider_base_url(
+    raw: &str,
+    enforce_https_remote: bool,
+) -> Result<String, AiError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(AiError::InvalidUrl("base URL cannot be empty".to_string()));
+    }
+    if trimmed.chars().any(char::is_whitespace) || trimmed.chars().any(char::is_control) {
+        return Err(AiError::InvalidUrl(
+            "base URL cannot contain whitespace or control characters".to_string(),
+        ));
+    }
+    let (scheme, rest) = trimmed.split_once("://").ok_or_else(|| {
+        AiError::InvalidUrl("base URL must start with https:// or http://".to_string())
+    })?;
+    let scheme_lower = scheme.to_ascii_lowercase();
+    if scheme_lower != "https" && scheme_lower != "http" {
+        return Err(AiError::InvalidUrl(format!(
+            "unsupported URL scheme '{scheme}'; only https:// and http:// are allowed"
+        )));
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return Err(AiError::InvalidUrl("missing host in base URL".to_string()));
+    }
+    let host_only = if authority.starts_with('[') {
+        authority
+            .split(']')
+            .next()
+            .unwrap_or(authority)
+            .trim_start_matches('[')
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    };
+    let is_loopback = host_only.eq_ignore_ascii_case("localhost")
+        || host_only == "127.0.0.1"
+        || host_only == "::1";
+    if enforce_https_remote && scheme_lower != "https" && !is_loopback {
+        return Err(AiError::InvalidUrl(format!(
+            "refusing to transmit API credentials over unencrypted http:// to non-local host '{host_only}'; use https://"
+        )));
+    }
+    Ok(trimmed.to_string())
 }
 
 /// Request payload carrying an explicit user-consent flag.
@@ -100,7 +155,7 @@ pub fn build_request_url_and_body(
         AiProviderKind::Gemini => (
             format!(
                 "{base}/v1beta/models/{}:generateContent",
-                provider.default_model
+                normalize_gemini_model_id(&provider.default_model)
             ),
             json!({
                 "contents": [{ "parts": [{ "text": user_content }] }],
@@ -147,6 +202,13 @@ pub trait AiAssistantClient: Send + Sync + std::fmt::Debug {
         timeout: Duration,
     ) -> Result<String, AiError>;
 
+    async fn list_models(
+        &self,
+        provider: &AiProviderConfig,
+        transient_api_key: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Vec<AiModelInfo>, AiError>;
+
     async fn list_ollama_models(
         &self,
         base_url: &str,
@@ -184,6 +246,25 @@ impl HttpAiClient {
             .filter(|s| !s.trim().is_empty()))
     }
 
+    fn resolve_key(
+        &self,
+        provider: &AiProviderConfig,
+        transient_api_key: Option<&str>,
+    ) -> Result<Option<String>, AiError> {
+        if let Some(raw) = transient_api_key
+            && !raw.trim().is_empty()
+        {
+            return Ok(Some(raw.trim().to_string()));
+        }
+        match provider.kind {
+            AiProviderKind::Ollama => Ok(None),
+            AiProviderKind::OpenAiCompatible => self.optional_secret(provider),
+            AiProviderKind::OpenAi | AiProviderKind::Anthropic | AiProviderKind::Gemini => {
+                self.require_secret(provider).map(Some)
+            }
+        }
+    }
+
     fn effective_base(provider: &AiProviderConfig) -> String {
         provider
             .base_url
@@ -192,6 +273,45 @@ impl HttpAiClient {
             .unwrap_or_else(|| provider.kind.default_base_url())
             .trim_end_matches('/')
             .to_string()
+    }
+
+    async fn execute_json_get(
+        &self,
+        provider_name: &str,
+        url: String,
+        kind: AiProviderKind,
+        api_key: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Value, AiError> {
+        let redact_key = api_key.unwrap_or("");
+        let mut req = self.http.get(url).timeout(timeout);
+        if let Some(key) = api_key {
+            req = match kind {
+                AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => req.bearer_auth(key),
+                AiProviderKind::Anthropic => req
+                    .header("x-api-key", key)
+                    .header("anthropic-version", "2023-06-01"),
+                AiProviderKind::Gemini => req.header("x-goog-api-key", key),
+                AiProviderKind::Ollama => req,
+            };
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| AiError::Network(redact_secret(&e.to_string(), redact_key)))?;
+        let status = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| AiError::Network(redact_secret(&e.to_string(), redact_key)))?;
+        if !status.is_success() {
+            return Err(AiError::HttpStatus {
+                provider: provider_name.to_string(),
+                status: status.as_u16(),
+                body: redact_secret(&text, redact_key),
+            });
+        }
+        serde_json::from_str(&text).map_err(|e| AiError::InvalidResponse(e.to_string()))
     }
 }
 
@@ -218,6 +338,10 @@ impl AiAssistantClient for HttpAiClient {
                 provider: provider.name.clone(),
             });
         }
+
+        let base = Self::effective_base(provider);
+        let requires_tls = provider.kind.requires_api_key();
+        let _ = validate_provider_base_url(&base, requires_tls)?;
 
         let user_content = if request.context.trim().is_empty() {
             request.prompt
@@ -368,107 +492,42 @@ impl AiAssistantClient for HttpAiClient {
         provider: &AiProviderConfig,
         timeout: Duration,
     ) -> Result<String, AiError> {
-        let base = Self::effective_base(provider);
-        match provider.kind {
-            AiProviderKind::Ollama => {
-                let models = self.list_ollama_models(&base, timeout).await?;
-                Ok(format!(
-                    "Connected to Ollama ({} model(s) installed).",
-                    models.len()
-                ))
-            }
+        let models = self.list_models(provider, None, timeout).await?;
+        let chat_count = models.iter().filter(|m| m.is_chat_capable).count();
+        Ok(format!(
+            "Connected to {} ({} model(s), {} chat-ready).",
+            provider.name,
+            models.len(),
+            chat_count
+        ))
+    }
+
+    async fn list_models(
+        &self,
+        provider: &AiProviderConfig,
+        transient_api_key: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Vec<AiModelInfo>, AiError> {
+        let api_key = self.resolve_key(provider, transient_api_key)?;
+        let base = validate_provider_base_url(&Self::effective_base(provider), api_key.is_some())?;
+        let url = match provider.kind {
             AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
-                let api_key = if provider.kind == AiProviderKind::OpenAi {
-                    Some(self.require_secret(provider)?)
-                } else {
-                    self.optional_secret(provider)?
-                };
-                let redact_key = api_key.as_deref().unwrap_or("");
-                let url = format!("{base}/v1/models");
-                let mut req = self.http.get(url).timeout(timeout);
-                if let Some(key) = &api_key {
-                    req = req.bearer_auth(key);
-                }
-                let resp = req
-                    .send()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), redact_key)))?;
-                let status = resp.status();
-                let text = resp
-                    .text()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), redact_key)))?;
-                if !status.is_success() {
-                    return Err(AiError::HttpStatus {
-                        provider: provider.name.clone(),
-                        status: status.as_u16(),
-                        body: redact_secret(&text, redact_key),
-                    });
-                }
-                Ok(format!(
-                    "Connected to {} (HTTP {}).",
-                    provider.name,
-                    status.as_u16()
-                ))
+                format!("{base}/v1/models")
             }
-            AiProviderKind::Anthropic => {
-                let api_key = self.require_secret(provider)?;
-                let url = format!("{base}/v1/models");
-                let resp = self
-                    .http
-                    .get(url)
-                    .timeout(timeout)
-                    .header("x-api-key", &api_key)
-                    .header("anthropic-version", "2023-06-01")
-                    .send()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                let status = resp.status();
-                let text = resp
-                    .text()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                if !status.is_success() {
-                    return Err(AiError::HttpStatus {
-                        provider: provider.name.clone(),
-                        status: status.as_u16(),
-                        body: redact_secret(&text, &api_key),
-                    });
-                }
-                Ok(format!(
-                    "Connected to Anthropic (HTTP {}).",
-                    status.as_u16()
-                ))
-            }
-            AiProviderKind::Gemini => {
-                let api_key = self.require_secret(provider)?;
-                let url = format!("{base}/v1beta/models");
-                let resp = self
-                    .http
-                    .get(url)
-                    .timeout(timeout)
-                    .header("x-goog-api-key", &api_key)
-                    .send()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                let status = resp.status();
-                let text = resp
-                    .text()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                if !status.is_success() {
-                    return Err(AiError::HttpStatus {
-                        provider: provider.name.clone(),
-                        status: status.as_u16(),
-                        body: redact_secret(&text, &api_key),
-                    });
-                }
-                Ok(format!(
-                    "Connected to Google Gemini (HTTP {}).",
-                    status.as_u16()
-                ))
-            }
-        }
+            AiProviderKind::Anthropic => format!("{base}/v1/models?limit=100"),
+            AiProviderKind::Gemini => format!("{base}/v1beta/models?pageSize=100"),
+            AiProviderKind::Ollama => format!("{base}/api/tags"),
+        };
+        let val = self
+            .execute_json_get(
+                &provider.name,
+                url,
+                provider.kind,
+                api_key.as_deref(),
+                timeout,
+            )
+            .await?;
+        Ok(parse_models_response(provider.kind, &val))
     }
 
     async fn list_ollama_models(
@@ -476,44 +535,140 @@ impl AiAssistantClient for HttpAiClient {
         base_url: &str,
         timeout: Duration,
     ) -> Result<Vec<String>, AiError> {
-        let base = if base_url.trim().is_empty() {
-            AiProviderKind::Ollama.default_base_url()
-        } else {
-            base_url.trim()
-        }
-        .trim_end_matches('/');
-        let url = format!("{base}/api/tags");
-        let resp = self
-            .http
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| AiError::Network(format!("Ollama unreachable at {base}: {e}")))?;
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| AiError::Network(e.to_string()))?;
-        if !status.is_success() {
-            return Err(AiError::HttpStatus {
-                provider: "Ollama".to_string(),
-                status: status.as_u16(),
-                body: text,
-            });
-        }
-        let val: Value =
-            serde_json::from_str(&text).map_err(|e| AiError::InvalidResponse(e.to_string()))?;
-        let models = val["models"]
+        let cfg = AiProviderConfig {
+            id: uuid::Uuid::nil(),
+            name: "Ollama".to_string(),
+            kind: AiProviderKind::Ollama,
+            base_url: (!base_url.trim().is_empty()).then(|| base_url.trim().to_string()),
+            default_model: AiProviderKind::Ollama.default_model().to_string(),
+            secret_ref: AiProviderKind::Ollama.default_secret_ref().to_string(),
+            enabled: true,
+        };
+        Ok(self
+            .list_models(&cfg, None, timeout)
+            .await?
+            .into_iter()
+            .map(|m| m.id)
+            .collect())
+    }
+}
+
+/// Parse provider `/models` or Ollama `/api/tags` JSON into uniform sorted [`AiModelInfo`] records.
+pub fn parse_models_response(kind: AiProviderKind, val: &Value) -> Vec<AiModelInfo> {
+    let mut models: Vec<AiModelInfo> = match kind {
+        AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => val["data"]
             .as_array()
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|m| m["name"].as_str().map(ToString::to_string))
+                    .filter_map(|item| {
+                        let id = item["id"].as_str()?.trim().to_string();
+                        if id.is_empty() {
+                            return None;
+                        }
+                        let lower = id.to_ascii_lowercase();
+                        let non_chat = [
+                            "embedding",
+                            "whisper",
+                            "tts",
+                            "dall-e",
+                            "moderation",
+                            "babbage",
+                            "davinci",
+                            "transcribe",
+                            "realtime",
+                            "sora",
+                            "audio",
+                        ]
+                        .iter()
+                        .any(|kw| lower.contains(kw))
+                            || lower.contains("gpt-image");
+                        Some(AiModelInfo {
+                            id,
+                            display_name: None,
+                            owned_by: item["owned_by"].as_str().map(ToString::to_string),
+                            is_chat_capable: !non_chat,
+                        })
+                    })
                     .collect()
             })
-            .unwrap_or_default();
-        Ok(models)
-    }
+            .unwrap_or_default(),
+        AiProviderKind::Anthropic => val["data"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let id = item["id"].as_str()?.trim().to_string();
+                        if id.is_empty() {
+                            return None;
+                        }
+                        Some(AiModelInfo {
+                            id,
+                            display_name: item["display_name"].as_str().map(ToString::to_string),
+                            owned_by: Some("anthropic".to_string()),
+                            is_chat_capable: true,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        AiProviderKind::Gemini => val["models"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let raw = item["name"].as_str()?;
+                        let id = normalize_gemini_model_id(raw).to_string();
+                        if id.is_empty() {
+                            return None;
+                        }
+                        let methods = item["supportedGenerationMethods"].as_array();
+                        let is_chat_capable = methods.is_none_or(|m| {
+                            m.iter().any(|v| v.as_str() == Some("generateContent"))
+                        });
+                        Some(AiModelInfo {
+                            id,
+                            display_name: item["displayName"].as_str().map(ToString::to_string),
+                            owned_by: Some("google".to_string()),
+                            is_chat_capable,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        AiProviderKind::Ollama => val["models"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let id = item["name"].as_str()?.trim().to_string();
+                        if id.is_empty() {
+                            return None;
+                        }
+                        let owned_by = item["details"]["parameter_size"]
+                            .as_str()
+                            .map(ToString::to_string)
+                            .or_else(|| {
+                                item["details"]["family"].as_str().map(ToString::to_string)
+                            });
+                        Some(AiModelInfo {
+                            id,
+                            display_name: None,
+                            owned_by,
+                            is_chat_capable: true,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+
+    models.sort_by(|a, b| {
+        b.is_chat_capable
+            .cmp(&a.is_chat_capable)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    models.dedup_by(|a, b| a.id == b.id);
+    models
 }
 
 #[cfg(test)]
@@ -624,5 +779,92 @@ mod tests {
             .await
             .expect_err("must report missing key");
         assert!(matches!(err, AiError::MissingApiKey(_)));
+    }
+
+    #[test]
+    fn normalizes_gemini_model_prefix() {
+        assert_eq!(
+            normalize_gemini_model_id("models/gemini-2.5-flash"),
+            "gemini-2.5-flash"
+        );
+        let (gem_url, _) = build_request_url_and_body(
+            &sample_cfg(AiProviderKind::Gemini, None, "models/gemini-2.5-pro"),
+            "hi",
+        );
+        assert_eq!(
+            gem_url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent"
+        );
+    }
+
+    #[test]
+    fn validates_transport_security_on_provider_urls() {
+        assert!(validate_provider_base_url("http://localhost:11434", true).is_ok());
+        assert!(validate_provider_base_url("http://127.0.0.1:8000/", true).is_ok());
+        assert!(validate_provider_base_url("https://api.openai.com/", true).is_ok());
+        assert!(matches!(
+            validate_provider_base_url("http://api.openai.com", true),
+            Err(AiError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            validate_provider_base_url("file:///etc/passwd", false),
+            Err(AiError::InvalidUrl(_))
+        ));
+    }
+
+    #[test]
+    fn parses_live_models_for_all_providers() {
+        let oai = serde_json::json!({
+            "data": [
+                {"id": "text-embedding-3-small", "owned_by": "openai"},
+                {"id": "gpt-4o", "owned_by": "openai"},
+                {"id": "gpt-4o-mini", "owned_by": "system"}
+            ]
+        });
+        let parsed_oai = parse_models_response(AiProviderKind::OpenAi, &oai);
+        assert_eq!(parsed_oai[0].id, "gpt-4o");
+        assert!(parsed_oai[0].is_chat_capable);
+        assert!(!parsed_oai[2].is_chat_capable);
+
+        let gem = serde_json::json!({
+            "models": [
+                {
+                    "name": "models/embedding-001",
+                    "displayName": "Embedding 001",
+                    "supportedGenerationMethods": ["embedContent"]
+                },
+                {
+                    "name": "models/gemini-2.5-flash",
+                    "displayName": "Gemini 2.5 Flash",
+                    "supportedGenerationMethods": ["generateContent", "countTokens"]
+                }
+            ]
+        });
+        let parsed_gem = parse_models_response(AiProviderKind::Gemini, &gem);
+        assert_eq!(parsed_gem[0].id, "gemini-2.5-flash");
+        assert!(parsed_gem[0].is_chat_capable);
+        assert_eq!(parsed_gem[1].id, "embedding-001");
+        assert!(!parsed_gem[1].is_chat_capable);
+
+        let ant = serde_json::json!({
+            "data": [
+                {"id": "claude-3-7-sonnet-latest", "display_name": "Claude 3.7 Sonnet"}
+            ]
+        });
+        let parsed_ant = parse_models_response(AiProviderKind::Anthropic, &ant);
+        assert_eq!(parsed_ant.len(), 1);
+        assert_eq!(
+            parsed_ant[0].display_name.as_deref(),
+            Some("Claude 3.7 Sonnet")
+        );
+
+        let oll = serde_json::json!({
+            "models": [
+                {"name": "qwen2.5-coder:7b", "details": {"parameter_size": "7.6B"}}
+            ]
+        });
+        let parsed_oll = parse_models_response(AiProviderKind::Ollama, &oll);
+        assert_eq!(parsed_oll[0].id, "qwen2.5-coder:7b");
+        assert_eq!(parsed_oll[0].owned_by.as_deref(), Some("7.6B"));
     }
 }

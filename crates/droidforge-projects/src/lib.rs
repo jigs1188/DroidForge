@@ -88,17 +88,8 @@ pub fn inspect_project(root: &Path) -> Result<Project, ProjectError> {
 pub fn create_android_project(req: &NewProjectRequest) -> Result<Project, ProjectError> {
     let name = req.name.trim();
     let pkg = req.package_name.trim();
-    if name.is_empty() {
-        return Err(ProjectError::InvalidInput(
-            "project name cannot be empty".to_string(),
-        ));
-    }
-    if !pkg.contains('.') || pkg.chars().any(|c| c.is_whitespace()) {
-        return Err(ProjectError::InvalidInput(
-            "package name must be a valid reverse-domain identifier (e.g. com.example.app)"
-                .to_string(),
-        ));
-    }
+    validate_project_name(name)?;
+    validate_package_name(pkg)?;
 
     let root = req.parent_dir.join(name);
     if root.exists() && std::fs::read_dir(&root)?.next().is_some() {
@@ -390,6 +381,56 @@ impl ProjectManager {
     }
 }
 
+fn validate_project_name(name: &str) -> Result<(), ProjectError> {
+    if name.is_empty() || name.len() > 120 {
+        return Err(ProjectError::InvalidInput(
+            "project name must be between 1 and 120 characters".to_string(),
+        ));
+    }
+    if name == "."
+        || name == ".."
+        || name.contains("..")
+        || name.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '\'' | '<' | '>' | '|'
+                )
+        })
+    {
+        return Err(ProjectError::InvalidInput(
+            "project name contains forbidden path or quote characters".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_package_name(pkg: &str) -> Result<(), ProjectError> {
+    let segments: Vec<&str> = pkg.split('.').collect();
+    if segments.len() < 2 {
+        return Err(ProjectError::InvalidInput(
+            "package name must be a valid reverse-domain identifier (e.g. com.example.app)"
+                .to_string(),
+        ));
+    }
+    for seg in segments {
+        let mut chars = seg.chars();
+        let Some(first) = chars.next() else {
+            return Err(ProjectError::InvalidInput(
+                "package name cannot contain empty segments".to_string(),
+            ));
+        };
+        if !(first.is_ascii_alphabetic() || first == '_')
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(ProjectError::InvalidInput(format!(
+                "invalid package segment '{seg}': use ASCII letters, digits, or '_'"
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
@@ -428,5 +469,35 @@ mod tests {
         assert_eq!(proj.min_sdk, Some(24));
         assert_eq!(proj.modules, vec![":app".to_string()]);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_invalid_packages() {
+        let tmp = std::env::temp_dir();
+        let bad_name = NewProjectRequest {
+            parent_dir: tmp.clone(),
+            name: "../evil".to_string(),
+            package_name: "com.example.ok".to_string(),
+            min_sdk: 24,
+            target_sdk: 35,
+            use_kotlin: true,
+        };
+        assert!(matches!(
+            create_android_project(&bad_name),
+            Err(ProjectError::InvalidInput(_))
+        ));
+
+        let bad_pkg = NewProjectRequest {
+            parent_dir: tmp,
+            name: "ValidName".to_string(),
+            package_name: "com.example..bad".to_string(),
+            min_sdk: 24,
+            target_sdk: 35,
+            use_kotlin: true,
+        };
+        assert!(matches!(
+            create_android_project(&bad_pkg),
+            Err(ProjectError::InvalidInput(_))
+        ));
     }
 }

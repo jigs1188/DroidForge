@@ -49,10 +49,19 @@ fn main() {
             };
 
             let start_in_ide = std::env::args().any(|arg| arg == "--ide");
+            let start_in_ai = std::env::args().any(|arg| arg == "--ai");
+            let start_in_ai_providers = std::env::args().any(|arg| arg == "--ai-providers");
             cx.open_window(options, move |_window, cx| {
                 cx.new(|cx| {
                     let mut app = DroidForgeApp::new(cx);
-                    if start_in_ide {
+                    if start_in_ai_providers {
+                        app.force_ide_start = true;
+                        app.active_section = droidforge_domain::NavSection::AiAssistant;
+                        app.ai_subtab = state::AiSubTab::Providers;
+                    } else if start_in_ai {
+                        app.force_ide_start = true;
+                        app.active_section = droidforge_domain::NavSection::AiAssistant;
+                    } else if start_in_ide {
                         app.force_ide_start = true;
                         app.active_section = droidforge_domain::NavSection::Inspector;
                     }

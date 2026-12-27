@@ -10,14 +10,11 @@ Install Xcode Command Line Tools:
 xcode-select --install
 ```
 
-## 2. Download the matching build
+## 2. Download or build
 
-Choose the build for your Mac:
+Check the [GitHub Releases page](https://github.com/jigs1188/DroidForge/releases) for `droidforge-macos-arm64` (Apple Silicon) or `droidforge-macos-x64` (Intel Mac) binaries when CI tagged releases are published. If no macOS binary is attached yet, build natively from source in Section 4 below.
 
-- [Apple Silicon (ARM Macs)](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-arm64)
-- [Intel Mac (x64)](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-x64)
-
-Download the appropriate asset, then run:
+After downloading or building the binary, run:
 
 ```bash
 chmod +x ./droidforge-macos-arm64

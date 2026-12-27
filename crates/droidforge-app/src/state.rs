@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use droidforge_core::CoreHandle;
 use droidforge_domain::{
-    AiChatMessage, AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand, AppEvent,
-    AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, LogEntry, LogLevel, NavSection,
-    NewProjectRequest, OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness,
-    ThemeMode,
+    AiChatMessage, AiModelInfo, AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand,
+    AppEvent, AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, LogEntry, LogLevel,
+    NavSection, NewProjectRequest, OutputLogLine, OutputSeverity, Project, StreamingSession,
+    SystemReadiness, ThemeMode,
 };
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent};
 use uuid::Uuid;
@@ -126,6 +126,7 @@ pub enum FormField {
     AiProviderBaseUrl,
     AiProviderModel,
     AiProviderApiKey,
+    AiModelFilter,
     AiChatPrompt,
     TerminalDefaultShell,
     WelcomeProjectSearch,
@@ -199,8 +200,12 @@ pub struct DroidForgeApp {
     pub ai_form_enabled: bool,
     pub ai_chat_input: String,
     pub ai_chat_history: Vec<AiChatMessage>,
-    pub ollama_models: Vec<String>,
-    pub ollama_models_status: Option<String>,
+    pub ai_discovered_models: Vec<AiModelInfo>,
+    pub ai_models_loading: bool,
+    pub ai_models_status: Option<String>,
+    pub ai_models_kind: Option<AiProviderKind>,
+    pub ai_model_filter: String,
+    pub ai_models_chat_only: bool,
     pub terminal_shell_input: String,
     pub ai_remote_consent: bool,
     pub ai_loading: bool,
@@ -317,8 +322,12 @@ impl DroidForgeApp {
             ai_form_enabled: true,
             ai_chat_input: String::new(),
             ai_chat_history: Vec::new(),
-            ollama_models: Vec::new(),
-            ollama_models_status: None,
+            ai_discovered_models: Vec::new(),
+            ai_models_loading: false,
+            ai_models_status: None,
+            ai_models_kind: None,
+            ai_model_filter: String::new(),
+            ai_models_chat_only: true,
             terminal_shell_input: String::new(),
             ai_remote_consent: false,
             ai_loading: false,
@@ -1120,6 +1129,7 @@ impl DroidForgeApp {
             FormField::AiProviderBaseUrl => Some(&mut self.ai_form_base_url),
             FormField::AiProviderModel => Some(&mut self.ai_form_model),
             FormField::AiProviderApiKey => Some(&mut self.ai_form_api_key),
+            FormField::AiModelFilter => Some(&mut self.ai_model_filter),
             FormField::AiChatPrompt => Some(&mut self.ai_chat_input),
             FormField::TerminalDefaultShell => Some(&mut self.terminal_shell_input),
             FormField::WelcomeProjectSearch => Some(&mut self.project_search_query),
@@ -1170,6 +1180,7 @@ impl DroidForgeApp {
                         FormField::AiProviderBaseUrl => self.ai_form_base_url.clone(),
                         FormField::AiProviderModel => self.ai_form_model.clone(),
                         FormField::AiProviderApiKey => self.ai_form_api_key.clone(),
+                        FormField::AiModelFilter => self.ai_model_filter.clone(),
                         FormField::AiChatPrompt => self.ai_chat_input.clone(),
                         FormField::TerminalDefaultShell => self.terminal_shell_input.clone(),
                         FormField::WelcomeProjectSearch => self.project_search_query.clone(),
@@ -1218,7 +1229,7 @@ impl DroidForgeApp {
                 | FormField::NewProjectParentDir => {
                     self.create_new_project(cx);
                 }
-                FormField::WelcomeProjectSearch => {
+                FormField::WelcomeProjectSearch | FormField::AiModelFilter => {
                     self.active_form_field = None;
                     cx.notify();
                 }
@@ -1259,6 +1270,11 @@ impl DroidForgeApp {
 
     pub fn start_new_ai_provider(&mut self, kind: AiProviderKind, cx: &mut Context<Self>) {
         self.ai_editing_id = None;
+        if self.ai_models_kind != Some(kind) {
+            self.ai_discovered_models.clear();
+            self.ai_models_status = None;
+            self.ai_model_filter.clear();
+        }
         self.ai_form_kind = kind;
         self.ai_form_name = kind.label().to_string();
         self.ai_form_base_url = kind.default_base_url().to_string();
@@ -1278,6 +1294,11 @@ impl DroidForgeApp {
         let Some(status) = self.ai_providers.iter().find(|p| p.config.id == id) else {
             return;
         };
+        if self.ai_models_kind != Some(status.config.kind) {
+            self.ai_discovered_models.clear();
+            self.ai_models_status = None;
+            self.ai_model_filter.clear();
+        }
         self.ai_editing_id = Some(id);
         self.ai_form_kind = status.config.kind;
         self.ai_form_name = status.config.name.clone();
@@ -1379,20 +1400,89 @@ impl DroidForgeApp {
         cx.notify();
     }
 
-    pub fn refresh_ollama_models(&mut self, cx: &mut Context<Self>) {
-        let base_url = if self.ai_form_kind == AiProviderKind::Ollama
-            && !self.ai_form_base_url.trim().is_empty()
-        {
-            self.ai_form_base_url.trim().to_string()
+    pub fn browse_form_ai_models(&mut self, cx: &mut Context<Self>) {
+        let id = self.ai_editing_id.unwrap_or_else(Uuid::new_v4);
+        let secret_ref = self
+            .ai_providers
+            .iter()
+            .find(|p| p.config.id == id)
+            .map(|p| p.config.secret_ref.clone())
+            .unwrap_or_else(|| format!("droidforge_ai_{id}"));
+        let base_url = if self.ai_form_base_url.trim().is_empty() {
+            self.ai_form_kind.default_base_url().to_string()
         } else {
-            self.ai_providers
-                .iter()
-                .find(|p| p.config.kind == AiProviderKind::Ollama)
-                .and_then(|p| p.config.base_url.clone())
-                .unwrap_or_else(|| AiProviderKind::Ollama.default_base_url().to_string())
+            self.ai_form_base_url.trim().to_string()
         };
-        self.ollama_models_status = Some(format!("Querying {base_url}/api/tags..."));
-        self.send(AppCommand::RefreshOllamaModels { base_url });
+        let provider = AiProviderConfig {
+            id,
+            name: if self.ai_form_name.trim().is_empty() {
+                self.ai_form_kind.label().to_string()
+            } else {
+                self.ai_form_name.trim().to_string()
+            },
+            kind: self.ai_form_kind,
+            base_url: Some(base_url.clone()),
+            default_model: self.ai_form_model.trim().to_string(),
+            secret_ref,
+            enabled: true,
+        };
+        let transient_api_key = (!self.ai_form_api_key.trim().is_empty())
+            .then(|| self.ai_form_api_key.trim().to_string());
+        self.ai_models_loading = true;
+        self.ai_models_kind = Some(provider.kind);
+        self.ai_models_status = Some(format!("Fetching live models from {base_url}..."));
+        self.send(AppCommand::BrowseAiModels {
+            provider,
+            transient_api_key,
+        });
+        cx.notify();
+    }
+
+    pub fn browse_active_ai_models(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_ai_status().cloned() else {
+            self.ai_models_status = Some("Configure or select a provider first.".to_string());
+            cx.notify();
+            return;
+        };
+        self.ai_models_loading = true;
+        self.ai_models_kind = Some(active.config.kind);
+        self.ai_models_status = Some(format!(
+            "Fetching working models for '{}'...",
+            active.config.name
+        ));
+        self.send(AppCommand::BrowseAiModels {
+            provider: active.config,
+            transient_api_key: None,
+        });
+        cx.notify();
+    }
+
+    pub fn select_discovered_model(
+        &mut self,
+        model_id: String,
+        apply_to_active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai_form_model = model_id.clone();
+        if apply_to_active {
+            if let Some(active_id) = self.selected_ai_provider_id {
+                self.send(AppCommand::UpdateAiProviderModel {
+                    id: active_id,
+                    model: model_id.clone(),
+                });
+            }
+        } else if let Some(edit_id) = self.ai_editing_id {
+            self.send(AppCommand::UpdateAiProviderModel {
+                id: edit_id,
+                model: model_id.clone(),
+            });
+        }
+        self.status_message = format!("Selected AI model: {model_id}");
+        cx.notify();
+    }
+
+    pub fn toggle_ai_models_chat_only(&mut self, cx: &mut Context<Self>) {
+        self.ai_models_chat_only = !self.ai_models_chat_only;
         cx.notify();
     }
 
@@ -1704,7 +1794,11 @@ impl DroidForgeApp {
                     let readiness_ref = &*readiness;
                     self.theme_mode = settings.theme;
                     self.active_section = if self.force_ide_start {
-                        NavSection::Inspector
+                        if self.active_section == NavSection::Overview {
+                            NavSection::Inspector
+                        } else {
+                            self.active_section
+                        }
                     } else if projects.is_empty() {
                         NavSection::Overview
                     } else {
@@ -1850,18 +1944,51 @@ impl DroidForgeApp {
                     }
                     self.status_message = message;
                 }
+                AppEvent::AiModelsListed {
+                    provider_id: _,
+                    kind,
+                    base_url,
+                    models,
+                    error,
+                } => {
+                    self.ai_models_loading = false;
+                    self.ai_models_kind = Some(kind);
+                    if let Some(err) = error {
+                        self.ai_discovered_models.clear();
+                        self.ai_models_status = Some(err);
+                    } else {
+                        let chat_ready = models.iter().filter(|m| m.is_chat_capable).count();
+                        self.ai_models_status = Some(format!(
+                            "Loaded {} model(s) ({} chat-ready) from {}",
+                            models.len(),
+                            chat_ready,
+                            base_url
+                        ));
+                        self.ai_discovered_models = models;
+                    }
+                }
                 AppEvent::OllamaModelsUpdated {
                     base_url,
                     models,
                     error,
                 } => {
+                    self.ai_models_loading = false;
+                    self.ai_models_kind = Some(AiProviderKind::Ollama);
                     if let Some(err) = error {
-                        self.ollama_models.clear();
-                        self.ollama_models_status = Some(err);
+                        self.ai_discovered_models.clear();
+                        self.ai_models_status = Some(err);
                     } else {
-                        self.ollama_models_status =
+                        self.ai_models_status =
                             Some(format!("Found {} model(s) at {base_url}", models.len()));
-                        self.ollama_models = models;
+                        self.ai_discovered_models = models
+                            .into_iter()
+                            .map(|id| AiModelInfo {
+                                id,
+                                display_name: None,
+                                owned_by: Some("ollama".to_string()),
+                                is_chat_capable: true,
+                            })
+                            .collect();
                     }
                 }
                 AppEvent::AiStateChanged { loading } => {

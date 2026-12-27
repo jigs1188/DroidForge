@@ -450,6 +450,16 @@ impl AppCore {
                 AppCommand::TestAiProvider { id } => {
                     self.handle_test_ai_provider(id).await;
                 }
+                AppCommand::BrowseAiModels {
+                    provider,
+                    transient_api_key,
+                } => {
+                    self.handle_browse_ai_models(provider, transient_api_key)
+                        .await;
+                }
+                AppCommand::UpdateAiProviderModel { id, model } => {
+                    self.handle_update_ai_provider_model(id, model).await;
+                }
                 AppCommand::RefreshOllamaModels { base_url } => {
                     self.handle_refresh_ollama_models(base_url).await;
                 }
@@ -1386,6 +1396,100 @@ impl AppCore {
                 }
             }
         });
+    }
+
+    async fn handle_browse_ai_models(
+        &mut self,
+        provider: AiProviderConfig,
+        transient_api_key: Option<String>,
+    ) {
+        let Some(client) = self.ai_client.as_ref().map(Arc::clone) else {
+            self.emit(AppEvent::AiModelsListed {
+                provider_id: provider.id,
+                kind: provider.kind,
+                base_url: provider
+                    .base_url
+                    .unwrap_or_else(|| provider.kind.default_base_url().to_string()),
+                models: Vec::new(),
+                error: Some("AI HTTP client unavailable.".to_string()),
+            })
+            .await;
+            return;
+        };
+        let timeout = Duration::from_secs(self.settings.ai_request_timeout_secs.clamp(5, 30));
+        let evt_tx = self.evt_tx.clone();
+        let base_url = provider
+            .base_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| provider.kind.default_base_url().to_string());
+        tokio::spawn(async move {
+            match client
+                .list_models(&provider, transient_api_key.as_deref(), timeout)
+                .await
+            {
+                Ok(models) => {
+                    let count = models.len();
+                    let _ = evt_tx
+                        .send(AppEvent::AiModelsListed {
+                            provider_id: provider.id,
+                            kind: provider.kind,
+                            base_url: base_url.clone(),
+                            models,
+                            error: None,
+                        })
+                        .await;
+                    let _ = evt_tx
+                        .send(AppEvent::OutputAppended {
+                            line: OutputLogLine {
+                                timestamp: Utc::now(),
+                                source: "ai".to_string(),
+                                severity: OutputSeverity::Info,
+                                message: format!(
+                                    "Loaded {count} model(s) from {} ({base_url}).",
+                                    provider.name
+                                ),
+                            },
+                        })
+                        .await;
+                }
+                Err(err) => {
+                    let _ = evt_tx
+                        .send(AppEvent::AiModelsListed {
+                            provider_id: provider.id,
+                            kind: provider.kind,
+                            base_url,
+                            models: Vec::new(),
+                            error: Some(err.to_string()),
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
+    async fn handle_update_ai_provider_model(&mut self, id: Uuid, model: String) {
+        let trimmed = model.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(mut cfg) = self.get_saved_ai_provider(id) else {
+            return;
+        };
+        cfg.default_model = trimmed.to_string();
+        if let Some(db) = &self.db
+            && let Err(err) = db.save_ai_provider_metadata(&cfg)
+        {
+            self.log("ai", OutputSeverity::Error, err.to_string()).await;
+            return;
+        }
+        self.log(
+            "ai",
+            OutputSeverity::Success,
+            format!("Selected model '{}' for '{}'.", cfg.default_model, cfg.name),
+        )
+        .await;
+        self.emit_ai_providers().await;
     }
 
     async fn handle_refresh_ollama_models(&mut self, base_url: String) {

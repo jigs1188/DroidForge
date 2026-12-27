@@ -519,6 +519,15 @@ impl AiProviderKind {
     }
 }
 
+/// Discovered model returned by a provider's live model-listing endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiModelInfo {
+    pub id: String,
+    pub display_name: Option<String>,
+    pub owned_by: Option<String>,
+    pub is_chat_capable: bool,
+}
+
 /// Non-secret status view of a configured AI provider sent to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiProviderStatus {
@@ -763,6 +772,13 @@ pub enum AppCommand {
     SetDefaultAiProvider { id: Uuid },
     /// Test connectivity and authentication for a saved AI provider.
     TestAiProvider { id: Uuid },
+    /// Query a provider's live model-listing API using either a transient key or saved OS keyring entry.
+    BrowseAiModels {
+        provider: AiProviderConfig,
+        transient_api_key: Option<String>,
+    },
+    /// Update and persist only the default model ID on an existing saved provider without modifying its key.
+    UpdateAiProviderModel { id: Uuid, model: String },
     /// Fetch installed models from a local or remote Ollama server.
     RefreshOllamaModels { base_url: String },
     /// Send a free-form prompt (with optional source/log context) to the active AI provider.
@@ -847,6 +863,13 @@ pub enum AppEvent {
         id: Uuid,
         ok: bool,
         message: String,
+    },
+    AiModelsListed {
+        provider_id: Uuid,
+        kind: AiProviderKind,
+        base_url: String,
+        models: Vec<AiModelInfo>,
+        error: Option<String>,
     },
     OllamaModelsUpdated {
         base_url: String,

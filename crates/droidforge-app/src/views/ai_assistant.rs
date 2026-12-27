@@ -1,4 +1,4 @@
-//! AI Assistant & Provider Configuration view.
+//! AI Assistant & Provider Configuration view with live per-key Model Browser.
 //!
 //! Security rules:
 //! - API keys are never persisted in SQLite and never rendered back from the OS keyring.
@@ -7,13 +7,14 @@
 
 use droidforge_domain::AiProviderKind;
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
-use crate::components::{icon_chip, status_badge};
+use crate::components::{icon_chip, ide_accent_icon_btn, ide_icon_btn, status_badge};
+use crate::icons;
 use crate::state::{AiSubTab, DroidForgeApp, FormField};
-use crate::theme::Palette;
+use crate::theme::{Palette, font, radius};
 
 pub fn render(
     app: &DroidForgeApp,
@@ -22,42 +23,61 @@ pub fn render(
 ) -> impl IntoElement {
     div()
         .size_full()
-        .p_3()
-        .bg(p.bg_editor)
+        .min_w_0()
+        .min_h_0()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap_2p5()
+        .font_family(font::UI)
         .track_focus(&app.form_focus_handle)
         .on_key_down(cx.listener(|this, event, _window, cx| {
             this.handle_form_key_down(event, cx);
         }))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap_2()
                 .border_b_1()
-                .border_color(p.border)
+                .border_color(p.border_subtle)
                 .pb_2()
                 .child(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
-                        .gap_3()
+                        .gap_2()
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap_2()
-                                .child(icon_chip("AI", p.purple, p))
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .w(px(24.0))
+                                        .h(px(24.0))
+                                        .rounded(px(radius::SM))
+                                        .bg(p.bg_floating)
+                                        .border_1()
+                                        .border_color(p.purple)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icons::icon(icons::SPARKLES, 13.0, p.purple)),
+                                )
                                 .child(
                                     div()
                                         .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
-                                        .child("AI Assistant"),
+                                        .child("AI Studio"),
                                 ),
                         )
                         .child(subtab_btn(
@@ -70,7 +90,7 @@ pub fn render(
                         ))
                         .child(subtab_btn(
                             "ai-tab-providers",
-                            "Providers & API Keys",
+                            "Providers & Models",
                             app.ai_subtab == AiSubTab::Providers,
                             p,
                             cx,
@@ -79,9 +99,24 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(p.text_muted)
-                        .child("Credentials stored in OS keyring • never in SQLite"),
+                        .flex_none()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_full()
+                        .bg(p.bg_floating)
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(icons::icon(icons::CHECK_SHIELD, 12.0, p.android))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(p.text_muted)
+                                .child("Keyring + HTTPS"),
+                        ),
                 ),
         )
         .child(match app.ai_subtab {
@@ -97,25 +132,38 @@ fn render_chat_tab(
 ) -> impl IntoElement {
     let active = app.active_ai_status();
     let is_local = active.is_some_and(|s| s.config.kind.is_local());
-    let active_label = active
-        .map(|s| format!("{} • {}", s.config.name, s.config.default_model))
-        .unwrap_or_else(|| "No provider configured".to_string());
+    let active_model = active
+        .map(|s| s.config.default_model.clone())
+        .unwrap_or_else(|| "No model".to_string());
+    let active_name = active
+        .map(|s| s.config.name.clone())
+        .unwrap_or_else(|| "No provider".to_string());
+    let show_chat_models = active.is_some_and(|s| app.ai_models_kind == Some(s.config.kind))
+        && (!app.ai_discovered_models.is_empty()
+            || app.ai_models_loading
+            || app.ai_models_status.is_some());
 
     div()
         .flex_1()
+        .min_w_0()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap_2()
         .child(
-            // Provider selector bar
+            // Row 1: Provider chips + Browse Models / Config actions (wrap-safe)
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_1p5()
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .flex_wrap()
@@ -135,11 +183,21 @@ fn render_chat_tab(
                                 .id(SharedString::from(pid))
                                 .px_2()
                                 .py_1()
-                                .rounded_sm()
-                                .bg(if is_sel { p.bg_active } else { p.bg_card })
+                                .rounded(px(radius::SM))
+                                .bg(if is_sel { p.bg_active } else { p.bg_floating })
                                 .border_1()
                                 .border_color(if is_sel { p.accent } else { p.border })
+                                .font_weight(if is_sel {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
                                 .text_xs()
+                                .text_color(if is_sel {
+                                    p.text_primary
+                                } else {
+                                    p.text_secondary
+                                })
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_ai_provider_by_id(id, cx);
@@ -149,58 +207,91 @@ fn render_chat_tab(
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .gap_1p5()
-                        .child(ide_btn(
+                        .child(ide_icon_btn(
+                            "ai-chat-browse-models",
+                            icons::REFRESH,
+                            p.android,
+                            if app.ai_models_loading {
+                                "Loading..."
+                            } else {
+                                "Browse Models"
+                            },
+                            p,
+                            cx,
+                            |a, cx| a.browse_active_ai_models(cx),
+                        ))
+                        .child(ide_icon_btn(
                             "ai-open-cfg",
-                            "Configure",
+                            icons::SETTINGS,
                             p.accent,
+                            "Providers",
                             p,
                             cx,
                             |a, cx| a.set_ai_subtab(AiSubTab::Providers, cx),
                         ))
-                        .child(ide_btn("ai-copy-last", "Copy Last", p.text_primary, p, cx, |a, cx| {
-                            a.copy_last_ai_response(cx)
-                        }))
-                        .child(ide_btn("ai-clear-chat", "Clear", p.text_muted, p, cx, |a, cx| {
-                            a.clear_ai_chat(cx)
-                        })),
+                        .child(small_action_btn(
+                            "ai-copy-last",
+                            "Copy",
+                            p.text_primary,
+                            p,
+                            cx,
+                            |a, cx| a.copy_last_ai_response(cx),
+                        ))
+                        .child(small_action_btn(
+                            "ai-clear-chat",
+                            "Clear",
+                            p.text_muted,
+                            p,
+                            cx,
+                            |a, cx| a.clear_ai_chat(cx),
+                        )),
                 ),
         )
         .child(
-            // Consent + Quick Actions bar
+            // Row 2: Consent + Active Model + Diagnostic Quick Actions (wrap-safe)
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_1p5()
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
-                        .gap_2()
+                        .gap_1p5()
                         .child(if is_local {
                             div()
+                                .flex_none()
                                 .px_2()
                                 .py_1()
-                                .rounded_sm()
-                                .bg(p.bg_card)
+                                .rounded(px(radius::SM))
+                                .bg(p.bg_floating)
                                 .border_1()
                                 .border_color(p.success)
                                 .text_xs()
                                 .text_color(p.success)
-                                .child("Local Ollama (on-machine)")
+                                .child("Local Ollama")
                                 .into_any_element()
                         } else {
                             div()
                                 .id("ai-consent")
+                                .flex_none()
                                 .px_2()
                                 .py_1()
-                                .rounded_sm()
-                                .bg(p.bg_card)
+                                .rounded(px(radius::SM))
+                                .bg(p.bg_floating)
                                 .border_1()
                                 .border_color(if app.ai_remote_consent {
                                     p.success
@@ -218,21 +309,44 @@ fn render_chat_tab(
                                 .child(if app.ai_remote_consent {
                                     "Remote Consent: GRANTED"
                                 } else {
-                                    "Grant Remote Data Consent"
+                                    "Grant Remote Consent"
                                 })
                                 .into_any_element()
                         })
-                        .child(div().text_xs().text_color(p.text_muted).child(active_label)),
+                        .child(
+                            div()
+                                .flex_none()
+                                .px_2()
+                                .py_1()
+                                .rounded(px(radius::SM))
+                                .bg(p.bg_floating)
+                                .border_1()
+                                .border_color(p.border_subtle)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                .child(div().text_xs().text_color(p.text_muted).child(active_name))
+                                .child(
+                                    div()
+                                        .font_family(font::MONO)
+                                        .text_xs()
+                                        .text_color(p.text_primary)
+                                        .child(active_model.clone()),
+                                ),
+                        ),
                 )
                 .child(if app.ai_loading {
                     div()
                         .id("ai-cancel")
+                        .flex_none()
                         .px_3()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(px(radius::SM))
                         .bg(p.danger)
                         .text_xs()
-                        .text_color(p.bg_editor)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.bg_app)
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_ai_request(cx)))
                         .child("Stop Generation")
@@ -241,8 +355,9 @@ fn render_chat_tab(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .gap_1p5()
-                        .child(ide_btn(
+                        .child(small_action_btn(
                             "ai-explain-build",
                             "Explain Build Errors",
                             p.accent,
@@ -250,7 +365,7 @@ fn render_chat_tab(
                             cx,
                             |a, cx| a.explain_build_errors(cx),
                         ))
-                        .child(ide_btn(
+                        .child(small_action_btn(
                             "ai-analyze-crash",
                             "Analyze Logcat",
                             p.text_primary,
@@ -258,9 +373,9 @@ fn render_chat_tab(
                             cx,
                             |a, cx| a.analyze_logcat_crash(cx),
                         ))
-                        .child(ide_btn(
+                        .child(small_action_btn(
                             "ai-explain-code",
-                            "Explain Editor Code",
+                            "Explain Code",
                             p.text_primary,
                             p,
                             cx,
@@ -269,73 +384,80 @@ fn render_chat_tab(
                         .into_any_element()
                 }),
         )
+        .child(if show_chat_models {
+            render_model_browser_panel(app, &active_model, true, p, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        })
         .child(
             // Conversation history panel
             div()
                 .flex_1()
+                .min_w_0()
+                .min_h_0()
                 .p_3()
-                .rounded_sm()
-                .bg(p.bg_panel)
+                .rounded(px(radius::MD))
+                .bg(p.bg_floating)
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.border_subtle)
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(if app.ai_chat_history.is_empty() {
-            let studio_prompts = [
-                (
-                    "ai-pre-compose",
-                    "Compose Screen",
-                    "Generate a Material 3 Jetpack Compose screen with ViewModel state hoisting and @Preview.",
-                ),
-                (
-                    "ai-pre-xml",
-                    "XML -> Compose",
-                    "Convert my current Android XML layout into idiomatic Jetpack Compose.",
-                ),
-                (
-                    "ai-pre-gradle",
-                    "Gradle Sync Fix",
-                    "Diagnose Gradle Kotlin DSL dependency & AGP version conflicts and suggest minimal fixes.",
-                ),
-                (
-                    "ai-pre-perf",
-                    "Coroutines Audit",
-                    "Audit Android ViewModel coroutine scopes and lifecycle safety for leaks or ANRs.",
-                ),
-            ];
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
+                    let studio_prompts = [
+                        (
+                            "ai-pre-compose",
+                            "Compose Screen",
+                            "Generate a Material 3 Jetpack Compose screen with ViewModel state hoisting and @Preview.",
+                        ),
+                        (
+                            "ai-pre-xml",
+                            "XML -> Compose",
+                            "Convert my current Android XML layout into idiomatic Jetpack Compose.",
+                        ),
+                        (
+                            "ai-pre-gradle",
+                            "Gradle Sync Fix",
+                            "Diagnose Gradle Kotlin DSL dependency & AGP version conflicts and suggest minimal fixes.",
+                        ),
+                        (
+                            "ai-pre-perf",
+                            "Coroutines Audit",
+                            "Audit Android ViewModel coroutine scopes and lifecycle safety for leaks or ANRs.",
+                        ),
+                    ];
                     div()
-                        .text_xs()
-                        .text_color(p.text_muted)
-                        .child("Select a configured provider, pick an Android Studio starter prompt below, or type your own."),
-                )
-                .child(div().flex().flex_row().flex_wrap().gap_2().children(
-                    studio_prompts.into_iter().map(|(id, title, prompt)| {
-                        div()
-                            .id(id)
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded_sm()
-                            .bg(p.bg_card)
-                            .border_1()
-                            .border_color(p.border)
-                            .hover(move |s| s.bg(p.bg_hover).border_color(p.accent))
-                            .text_xs()
-                            .text_color(p.text_primary)
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_ai_with_prompt(prompt, cx);
-                            }))
-                            .child(title)
-                    }),
-                ))
-                .into_any_element()
-        } else {
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_muted)
+                                .child("Click Browse Models above to pick any live model from your API key, choose an Android Studio starter prompt below, or ask a custom question."),
+                        )
+                        .child(div().flex().flex_row().flex_wrap().gap_2().children(
+                            studio_prompts.into_iter().map(|(id, title, prompt)| {
+                                div()
+                                    .id(id)
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(px(radius::SM))
+                                    .bg(p.bg_card)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .hover(move |s| s.bg(p.bg_hover).border_color(p.accent))
+                                    .text_xs()
+                                    .text_color(p.text_primary)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_ai_with_prompt(prompt, cx);
+                                    }))
+                                    .child(title)
+                            }),
+                        ))
+                        .into_any_element()
+                } else {
                     div()
                         .flex()
                         .flex_col()
@@ -343,8 +465,8 @@ fn render_chat_tab(
                         .children(app.ai_chat_history.iter().rev().take(20).rev().map(|msg| {
                             let is_user = msg.role == "user";
                             div()
-                                .p_2()
-                                .rounded_sm()
+                                .p_2p5()
+                                .rounded(px(radius::SM))
                                 .bg(if is_user { p.bg_card } else { p.bg_editor })
                                 .border_1()
                                 .border_color(if is_user { p.border } else { p.purple })
@@ -359,7 +481,12 @@ fn render_chat_tab(
                                         .text_xs()
                                         .child(
                                             div()
-                                                .text_color(if is_user { p.text_secondary } else { p.purple })
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(if is_user {
+                                                    p.text_secondary
+                                                } else {
+                                                    p.purple
+                                                })
                                                 .child(if is_user {
                                                     "You".to_string()
                                                 } else {
@@ -368,6 +495,7 @@ fn render_chat_tab(
                                         )
                                         .child(
                                             div()
+                                                .font_family(font::MONO)
                                                 .text_color(p.text_muted)
                                                 .child(msg.timestamp.format("%H:%M:%S").to_string()),
                                         ),
@@ -394,7 +522,7 @@ fn render_chat_tab(
                 .items_center()
                 .gap_2()
                 .child(
-                    div().flex_1().child(form_input_box(
+                    div().flex_1().min_w_0().child(form_input_box(
                         "ai-prompt-input",
                         &app.ai_chat_input,
                         "Click here, type your prompt, and press Enter (Ctrl+V to paste)...",
@@ -405,19 +533,15 @@ fn render_chat_tab(
                         FormField::AiChatPrompt,
                     )),
                 )
-                .child(
-                    div()
-                        .id("ai-send-btn")
-                        .px_3()
-                        .py_1p5()
-                        .rounded_sm()
-                        .bg(p.accent)
-                        .text_xs()
-                        .text_color(p.bg_editor)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| this.send_ai_prompt(cx)))
-                        .child("Send"),
-                ),
+                .child(ide_accent_icon_btn(
+                    "ai-send-btn",
+                    icons::SPARKLES,
+                    "Send",
+                    p.accent,
+                    p.bg_app,
+                    cx,
+                    |this, cx| this.send_ai_prompt(cx),
+                )),
         )
 }
 
@@ -427,49 +551,58 @@ fn render_providers_tab(
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
     div()
+        .id("ai-providers-scroll")
         .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .overflow_y_scroll()
+        .pr_1()
         .flex()
-        .flex_row()
+        .flex_col()
         .gap_3()
         .child(
-            // Left column: Saved providers list
+            // Top section: Configured Providers responsive grid (zero horizontal squeezing!)
             div()
-                .w(gpui::px(360.0))
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_1p5()
                 .child(
                     div()
                         .text_xs()
-                        .text_color(p.text_muted)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_secondary)
                         .child("Configured Providers"),
                 )
                 .child(if app.ai_providers.is_empty() {
                     div()
-                        .p_3()
-                        .rounded_sm()
-                        .bg(p.bg_panel)
+                        .p_2p5()
+                        .rounded(px(radius::MD))
+                        .bg(p.bg_floating)
                         .border_1()
-                        .border_color(p.border)
+                        .border_color(p.border_subtle)
                         .text_xs()
                         .text_color(p.text_muted)
-                        .child("No providers saved yet. Choose a provider on the right to configure.")
+                        .child("No providers saved yet. Configure one below and browse working models.")
                         .into_any_element()
                 } else {
                     div()
+                        .w_full()
                         .flex()
-                        .flex_col()
-                        .gap_1p5()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_2()
                         .children(app.ai_providers.iter().map(|status| {
                             let id = status.config.id;
                             let is_default = app.settings.default_ai_provider_id == Some(id);
                             let is_editing = app.ai_editing_id == Some(id);
                             let key_label = if status.config.kind.is_local() {
-                                "Local (no key required)"
+                                "Local"
                             } else if status.has_api_key {
-                                "API key configured"
+                                "Key ✓"
                             } else {
-                                "API key missing"
+                                "Key missing"
                             };
                             let key_color = if status.config.kind.is_local() || status.has_api_key {
                                 p.success
@@ -479,20 +612,27 @@ fn render_providers_tab(
                             let card_id = format!("ai-saved-{id}");
                             div()
                                 .id(SharedString::from(card_id))
-                                .p_2()
-                                .rounded_sm()
-                                .bg(if is_editing { p.bg_active } else { p.bg_panel })
+                                .min_w(px(260.0))
+                                .flex_1()
+                                .p_2p5()
+                                .rounded(px(radius::MD))
+                                .bg(if is_editing {
+                                    p.bg_active
+                                } else {
+                                    p.bg_floating
+                                })
                                 .border_1()
-                                .border_color(if is_editing { p.accent } else { p.border })
+                                .border_color(if is_editing { p.accent } else { p.border_subtle })
                                 .flex()
                                 .flex_col()
-                                .gap_1()
+                                .gap_1p5()
                                 .child(
                                     div()
                                         .flex()
                                         .flex_row()
                                         .items_center()
                                         .justify_between()
+                                        .gap_1p5()
                                         .child(
                                             div()
                                                 .flex()
@@ -508,7 +648,7 @@ fn render_providers_tab(
                                                         AiProviderKind::OpenAiCompatible => "CP",
                                                     },
                                                     match status.config.kind {
-                                                        AiProviderKind::OpenAi => p.success,
+                                                        AiProviderKind::OpenAi => p.android,
                                                         AiProviderKind::Anthropic => p.warning,
                                                         AiProviderKind::Gemini => p.accent,
                                                         AiProviderKind::Ollama => p.cyan,
@@ -519,34 +659,25 @@ fn render_providers_tab(
                                                 .child(
                                                     div()
                                                         .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
                                                         .text_color(p.text_primary)
                                                         .child(status.config.name.clone()),
                                                 )
                                                 .child(if is_default {
-                                                    status_badge("Default", p.purple, p).into_any_element()
+                                                    status_badge("Default", p.purple, p)
+                                                        .into_any_element()
                                                 } else {
                                                     div().into_any_element()
                                                 }),
                                         )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.text_muted)
-                                                .child(status.config.kind.label()),
-                                        ),
+                                        .child(div().text_xs().text_color(key_color).child(key_label)),
                                 )
                                 .child(
                                     div()
-                                        .flex()
-                                        .flex_row()
-                                        .justify_between()
+                                        .font_family(font::MONO)
                                         .text_xs()
-                                        .child(
-                                            div()
-                                                .text_color(p.text_secondary)
-                                                .child(status.config.default_model.clone()),
-                                        )
-                                        .child(div().text_color(key_color).child(key_label)),
+                                        .text_color(p.text_secondary)
+                                        .child(status.config.default_model.clone()),
                                 )
                                 .child(if let Some(msg) = &status.last_test_message {
                                     let c = match status.last_test_ok {
@@ -562,6 +693,7 @@ fn render_providers_tab(
                                     div()
                                         .flex()
                                         .flex_row()
+                                        .flex_wrap()
                                         .gap_1()
                                         .child(small_btn(
                                             format!("ai-edit-{id}"),
@@ -614,26 +746,43 @@ fn render_providers_tab(
                 }),
         )
         .child(
-            // Right column: Add / Edit Provider Form + Ollama Discovery
+            // Bottom full-width section: Provider Form + Live Model Browser
             div()
-                .flex_1()
+                .w_full()
+                .min_w_0()
                 .p_3()
-                .rounded_sm()
-                .bg(p.bg_panel)
+                .rounded(px(radius::MD))
+                .bg(p.bg_floating)
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.border_subtle)
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_2p5()
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(p.text_primary)
-                        .child(if app.ai_editing_id.is_some() {
-                            format!("Edit Provider ({})", app.ai_form_kind.label())
-                        } else {
-                            "Add New Provider".to_string()
-                        }),
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text_primary)
+                                .child(if app.ai_editing_id.is_some() {
+                                    format!("Edit Provider ({})", app.ai_form_kind.label())
+                                } else {
+                                    "Add New Provider".to_string()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_muted)
+                                .child("Paste API key -> Browse Models -> click a working model"),
+                        ),
                 )
                 .child(
                     div()
@@ -646,13 +795,18 @@ fn render_providers_tab(
                             let pid = format!("ai-new-{kind:?}");
                             div()
                                 .id(SharedString::from(pid))
-                                .px_2()
+                                .px_2p5()
                                 .py_1()
-                                .rounded_sm()
+                                .rounded(px(radius::SM))
                                 .bg(if active { p.bg_active } else { p.bg_card })
                                 .border_1()
                                 .border_color(if active { p.accent } else { p.border })
                                 .text_xs()
+                                .text_color(if active {
+                                    p.text_primary
+                                } else {
+                                    p.text_secondary
+                                })
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.start_new_ai_provider(kind, cx);
@@ -664,7 +818,7 @@ fn render_providers_tab(
                     "Display Name",
                     "ai-fld-name",
                     &app.ai_form_name,
-                    "e.g. OpenAI Production",
+                    "e.g. Gemini Production",
                     app.active_form_field == Some(FormField::AiProviderName),
                     false,
                     p,
@@ -672,7 +826,7 @@ fn render_providers_tab(
                     FormField::AiProviderName,
                 ))
                 .child(labeled_field(
-                    "Base URL",
+                    "Base URL (HTTPS required for remote API keys)",
                     "ai-fld-url",
                     &app.ai_form_base_url,
                     app.ai_form_kind.default_base_url(),
@@ -682,54 +836,6 @@ fn render_providers_tab(
                     cx,
                     FormField::AiProviderBaseUrl,
                 ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(labeled_field(
-                            "Model ID (manual entry or quick preset below)",
-                            "ai-fld-model",
-                            &app.ai_form_model,
-                            app.ai_form_kind.default_model(),
-                            app.active_form_field == Some(FormField::AiProviderModel),
-                            false,
-                            p,
-                            cx,
-                            FormField::AiProviderModel,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap_1()
-                                .children(app.ai_form_kind.suggested_models().iter().copied().map(
-                                    |m| {
-                                        let m_str = m.to_string();
-                                        let bid = format!("ai-mdl-{m}");
-                                        div()
-                                            .id(SharedString::from(bid))
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded_sm()
-                                            .bg(p.bg_card)
-                                            .border_1()
-                                            .border_color(if app.ai_form_model == m {
-                                                p.accent
-                                            } else {
-                                                p.border
-                                            })
-                                            .text_xs()
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.set_ai_form_model(m_str.clone(), cx);
-                                            }))
-                                            .child(m)
-                                    },
-                                )),
-                        ),
-                )
                 .child(if app.ai_form_kind != AiProviderKind::Ollama {
                     div()
                         .flex()
@@ -739,8 +845,10 @@ fn render_providers_tab(
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
+                                .gap_1()
                                 .child(
                                     div()
                                         .text_xs()
@@ -748,10 +856,10 @@ fn render_providers_tab(
                                         .child(if app.ai_form_kind == AiProviderKind::OpenAiCompatible {
                                             "API Key (optional for local OpenAI-compatible servers)"
                                         } else {
-                                            "API Key (stored ONLY in OS keyring; leave blank to keep existing)"
+                                            "API Key (OS keyring only; leave blank to keep saved key)"
                                         }),
                                 )
-                                .child(ide_btn(
+                                .child(small_action_btn(
                                     "ai-toggle-showkey",
                                     if app.ai_form_show_key { "Hide" } else { "Show" },
                                     p.text_muted,
@@ -763,7 +871,7 @@ fn render_providers_tab(
                         .child(form_input_box(
                             "ai-fld-key",
                             &app.ai_form_api_key,
-                            "Click here and paste API key (Ctrl+V)...",
+                            "Click here and paste API key (Ctrl+V), then click Browse Models...",
                             app.active_form_field == Some(FormField::AiProviderApiKey),
                             !app.ai_form_show_key,
                             p,
@@ -772,13 +880,10 @@ fn render_providers_tab(
                         ))
                         .into_any_element()
                 } else {
-                    // Ollama local model discovery
+                    div().into_any_element()
+                })
+                .child(
                     div()
-                        .p_2()
-                        .rounded_sm()
-                        .bg(p.bg_card)
-                        .border_1()
-                        .border_color(p.border)
                         .flex()
                         .flex_col()
                         .gap_1p5()
@@ -786,93 +891,107 @@ fn render_providers_tab(
                             div()
                                 .flex()
                                 .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(p.text_primary)
-                                        .child("Ollama Installed Models"),
-                                )
-                                .child(ide_btn(
-                                    "ai-ollama-refresh",
-                                    "Refresh Models",
-                                    p.accent,
+                                .flex_wrap()
+                                .items_end()
+                                .gap_2()
+                                .child(div().flex_1().min_w(px(220.0)).child(labeled_field(
+                                    "Selected Model ID",
+                                    "ai-fld-model",
+                                    &app.ai_form_model,
+                                    app.ai_form_kind.default_model(),
+                                    app.active_form_field == Some(FormField::AiProviderModel),
+                                    false,
                                     p,
                                     cx,
-                                    |a, cx| a.refresh_ollama_models(cx),
+                                    FormField::AiProviderModel,
+                                )))
+                                .child(ide_accent_icon_btn(
+                                    "ai-browse-models",
+                                    icons::REFRESH,
+                                    if app.ai_models_loading {
+                                        "Fetching..."
+                                    } else {
+                                        "Browse Models"
+                                    },
+                                    p.android,
+                                    p.bg_app,
+                                    cx,
+                                    |a, cx| a.browse_form_ai_models(cx),
                                 )),
                         )
-                        .child(if let Some(status) = &app.ollama_models_status {
-                            div()
-                                .text_xs()
-                                .text_color(p.text_muted)
-                                .child(status.clone())
-                                .into_any_element()
-                        } else {
-                            div()
-                                .text_xs()
-                                .text_color(p.text_muted)
-                                .child("Click Refresh Models to query /api/tags on the Ollama server.")
-                                .into_any_element()
-                        })
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
+                                .items_center()
                                 .flex_wrap()
                                 .gap_1()
-                                .children(app.ollama_models.iter().map(|m| {
-                                    let m_str = m.clone();
-                                    let mid = format!("oll-mdl-{m}");
+                                .child(
                                     div()
-                                        .id(SharedString::from(mid))
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .bg(p.bg_panel)
-                                        .border_1()
-                                        .border_color(if app.ai_form_model == *m {
-                                            p.success
-                                        } else {
-                                            p.border
-                                        })
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_ai_form_model(m_str.clone(), cx);
-                                        }))
-                                        .child(m.clone())
-                                })),
-                        )
-                        .into_any_element()
-                })
+                                        .text_size(px(10.5))
+                                        .text_color(p.text_muted)
+                                        .mr_1()
+                                        .child("Presets:"),
+                                )
+                                .children(app.ai_form_kind.suggested_models().iter().copied().map(
+                                    |m| {
+                                        let m_str = m.to_string();
+                                        let bid = format!("ai-mdl-{m}");
+                                        let selected = app.ai_form_model == m;
+                                        div()
+                                            .id(SharedString::from(bid))
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(radius::SM))
+                                            .bg(if selected { p.bg_active } else { p.bg_card })
+                                            .border_1()
+                                            .border_color(if selected { p.accent } else { p.border })
+                                            .font_family(font::MONO)
+                                            .text_size(px(11.0))
+                                            .text_color(if selected {
+                                                p.text_primary
+                                            } else {
+                                                p.text_secondary
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.set_ai_form_model(m_str.clone(), cx);
+                                            }))
+                                            .child(m)
+                                    },
+                                )),
+                        ),
+                )
+                .child(render_model_browser_panel(
+                    app,
+                    &app.ai_form_model,
+                    false,
+                    p,
+                    cx,
+                ))
                 .child(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
+                        .items_center()
                         .gap_2()
                         .pt_1()
-                        .child(
-                            div()
-                                .id("ai-save-prov")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_sm()
-                                .bg(p.accent)
-                                .text_xs()
-                                .text_color(p.bg_editor)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.save_ai_provider_form(cx);
-                                }))
-                                .child("Save Provider"),
-                        )
+                        .child(ide_accent_icon_btn(
+                            "ai-save-prov",
+                            icons::CHECK_SHIELD,
+                            "Save Provider",
+                            p.accent,
+                            p.bg_app,
+                            cx,
+                            |this, cx| this.save_ai_provider_form(cx),
+                        ))
                         .child(if let Some(edit_id) = app.ai_editing_id {
-                            ide_btn(
+                            ide_icon_btn(
                                 "ai-test-editing",
+                                icons::SPARKLES,
+                                p.android,
                                 "Test Connection",
-                                p.success,
                                 p,
                                 cx,
                                 move |a, cx| a.test_ai_provider(edit_id, cx),
@@ -881,7 +1000,7 @@ fn render_providers_tab(
                         } else {
                             div().into_any_element()
                         })
-                        .child(ide_btn(
+                        .child(small_action_btn(
                             "ai-back-chat",
                             "Back to Chat",
                             p.text_muted,
@@ -891,6 +1010,195 @@ fn render_providers_tab(
                         )),
                 ),
         )
+}
+
+fn render_model_browser_panel(
+    app: &DroidForgeApp,
+    selected_model: &str,
+    apply_to_active: bool,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
+    let query = app.ai_model_filter.trim().to_ascii_lowercase();
+    let models_match_context = if apply_to_active {
+        app.active_ai_status()
+            .is_some_and(|s| app.ai_models_kind == Some(s.config.kind))
+    } else {
+        app.ai_models_kind == Some(app.ai_form_kind)
+    };
+
+    let filtered: Vec<_> = if models_match_context {
+        app.ai_discovered_models
+            .iter()
+            .filter(|m| !app.ai_models_chat_only || m.is_chat_capable)
+            .filter(|m| {
+                query.is_empty()
+                    || m.id.to_ascii_lowercase().contains(&query)
+                    || m.display_name
+                        .as_deref()
+                        .is_some_and(|d| d.to_ascii_lowercase().contains(&query))
+            })
+            .take(36)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let status_text = if models_match_context {
+        app.ai_models_status.clone().unwrap_or_else(|| {
+            "Click Browse Models to fetch live models from this API key.".to_string()
+        })
+    } else {
+        "Click Browse Models to fetch live working models for this provider & API key.".to_string()
+    };
+
+    div()
+        .w_full()
+        .min_w_0()
+        .p_2p5()
+        .rounded(px(radius::SM))
+        .bg(p.bg_card)
+        .border_1()
+        .border_color(p.border_subtle)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .child(icons::icon(icons::SEARCH, 12.0, p.accent))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text_primary)
+                                .child("Live Model Browser"),
+                        )
+                        .child(div().text_xs().text_color(p.text_muted).child(status_text)),
+                )
+                .child(
+                    div()
+                        .id("ai-mdl-chat-toggle")
+                        .flex_none()
+                        .px_2()
+                        .py_0p5()
+                        .rounded(px(radius::SM))
+                        .bg(if app.ai_models_chat_only {
+                            p.bg_active
+                        } else {
+                            p.bg_floating
+                        })
+                        .border_1()
+                        .border_color(if app.ai_models_chat_only {
+                            p.success
+                        } else {
+                            p.border
+                        })
+                        .text_size(px(11.0))
+                        .text_color(if app.ai_models_chat_only {
+                            p.success
+                        } else {
+                            p.text_muted
+                        })
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_ai_models_chat_only(cx);
+                        }))
+                        .child(if app.ai_models_chat_only {
+                            "Chat-ready only"
+                        } else {
+                            "Showing all types"
+                        }),
+                ),
+        )
+        .child(
+            if !app.ai_discovered_models.is_empty() && models_match_context {
+                form_input_box(
+                    "ai-mdl-filter",
+                    &app.ai_model_filter,
+                    "Filter discovered models (e.g. gpt-4o, gemini-2.5, claude-3-7, qwen)...",
+                    app.active_form_field == Some(FormField::AiModelFilter),
+                    false,
+                    p,
+                    cx,
+                    FormField::AiModelFilter,
+                )
+                .into_any_element()
+            } else {
+                div().into_any_element()
+            },
+        )
+        .child(if !filtered.is_empty() {
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_1p5()
+                .children(filtered.into_iter().enumerate().map(|(idx, m)| {
+                    let m_id = m.id.clone();
+                    let is_sel = selected_model == m_id;
+                    let cid = format!("ai-live-mdl-{idx}");
+                    let label = match &m.display_name {
+                        Some(dn) if dn != &m.id => format!("{} ({dn})", m.id),
+                        _ => m.id.clone(),
+                    };
+                    div()
+                        .id(SharedString::from(cid))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(radius::SM))
+                        .bg(if is_sel { p.bg_active } else { p.bg_floating })
+                        .border_1()
+                        .border_color(if is_sel {
+                            p.success
+                        } else if m.is_chat_capable {
+                            p.border
+                        } else {
+                            p.border_subtle
+                        })
+                        .hover(move |s| s.border_color(p.accent).bg(p.bg_hover))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_discovered_model(m_id.clone(), apply_to_active, cx);
+                        }))
+                        .child(
+                            div()
+                                .font_family(font::MONO)
+                                .text_size(px(11.0))
+                                .text_color(if is_sel { p.success } else { p.text_primary })
+                                .child(label),
+                        )
+                        .child(if let Some(owner) = &m.owned_by {
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(p.text_muted)
+                                .child(owner.clone())
+                                .into_any_element()
+                        } else {
+                            div().into_any_element()
+                        })
+                }))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        })
 }
 
 fn subtab_btn(
@@ -905,10 +1213,15 @@ fn subtab_btn(
         .id(id)
         .px_2p5()
         .py_1()
-        .rounded_sm()
-        .bg(if active { p.bg_active } else { p.bg_panel })
+        .rounded(px(radius::SM))
+        .bg(if active { p.bg_active } else { p.bg_floating })
         .border_1()
-        .border_color(if active { p.accent } else { p.border })
+        .border_color(if active { p.accent } else { p.border_subtle })
+        .font_weight(if active {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
         .text_xs()
         .hover(move |s| s.bg(p.bg_hover))
         .text_color(if active { p.text_primary } else { p.text_muted })
@@ -927,10 +1240,37 @@ fn small_btn(
 ) -> impl IntoElement {
     div()
         .id(SharedString::from(id))
-        .px_1p5()
+        .px_2()
         .py_0p5()
-        .rounded_sm()
+        .rounded(px(radius::SM))
         .bg(p.bg_card)
+        .border_1()
+        .border_color(p.border)
+        .hover(move |s| s.bg(p.bg_hover))
+        .text_xs()
+        .text_color(color)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(label)
+}
+
+fn small_action_btn(
+    id: &'static str,
+    label: &'static str,
+    color: gpui::Hsla,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .h(px(26.0))
+        .px_2()
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded(px(radius::SM))
+        .bg(p.bg_floating)
         .border_1()
         .border_color(p.border)
         .hover(move |s| s.bg(p.bg_hover))
@@ -954,6 +1294,8 @@ fn labeled_field(
     field: FormField,
 ) -> impl IntoElement {
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_1()
@@ -1005,43 +1347,24 @@ fn form_input_box(
 
     div()
         .id(id)
+        .w_full()
+        .min_w_0()
+        .h(px(30.0))
         .px_2p5()
-        .py_1p5()
-        .rounded_sm()
+        .rounded(px(radius::SM))
         .bg(p.bg_editor)
         .border_1()
         .border_color(if focused { p.accent } else { p.border })
+        .hover(move |s| s.border_color(if focused { p.accent } else { p.text_muted }))
+        .flex()
+        .items_center()
+        .overflow_hidden()
         .text_xs()
         .text_color(color)
         .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
+            window.focus(&this.form_focus_handle, cx);
             this.focus_form_field(field, cx);
         }))
         .child(text_with_cursor)
-}
-
-fn ide_btn(
-    id: &'static str,
-    label: &'static str,
-    color: gpui::Hsla,
-    p: Palette,
-    cx: &mut Context<DroidForgeApp>,
-    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .h(gpui::px(24.0))
-        .px_2()
-        .flex()
-        .items_center()
-        .rounded_sm()
-        .bg(p.bg_active)
-        .border_1()
-        .border_color(p.border)
-        .hover(move |s| s.bg(p.bg_hover))
-        .text_xs()
-        .text_color(color)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-        .child(label)
 }

@@ -2,30 +2,27 @@
 
 This guide covers the Windows x64 installer, portable executable and source build.
 
-## Option A: Install using the setup executable
+## Option A: Portable executable (latest GitHub Release)
 
-After a tagged GitHub Release has been published, download:
+Download the pre-built Windows x64 portable executable and checksum from the [GitHub Releases page](https://github.com/jigs1188/DroidForge/releases/latest):
 
-[Download DroidForge Setup for Windows x64](https://github.com/jigs1188/DroidForge/releases/latest/download/DroidForge-Setup-x64.exe)
+[Download droidforge-windows-x64.exe](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe)
 
-Run `DroidForge-Setup-x64.exe`. The Inno Setup installer:
+Save `droidforge-windows-x64.exe` in a folder you control and run it directly. Verify its SHA-256 against `SHA256SUMS.txt` attached to the release.
+
+Windows builds are native **GUI-subsystem** executables (no console window) with bundled `Manrope` and `JetBrains Mono` typography, embedded SQLite, and GPU-accelerated `gpui` 0.3. The binary is currently unsigned, so Windows SmartScreen may show a prompt unless built locally from source.
+
+## Option B: Windows Setup Installer (`DroidForge-Setup-x64.exe`)
+
+When GitHub Actions CI completes a tagged release, the Inno Setup installer (`DroidForge-Setup-x64.exe`) is attached to the [GitHub Releases page](https://github.com/jigs1188/DroidForge/releases). It:
 
 - Installs per-user under `%LOCALAPPDATA%\Programs\DroidForge` (no administrator rights required).
-- Adds a DroidForge Start Menu shortcut.
-- Offers an optional desktop shortcut.
+- Adds a DroidForge Start Menu shortcut and optional desktop shortcut.
 - Provides an uninstaller through Windows Settings / Installed Apps.
 
-The installer bundles the application executable but does **not** install Android SDK, JDK, scrcpy or Ollama. Configure those separately using Setup Check / SDK Manager.
+The installer bundles only DroidForge; Android SDK, JDK, scrcpy, and Ollama are external prerequisites configured via Setup Check / SDK Manager.
 
-## Option B: Portable executable
-
-[Download the portable Windows x64 executable](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe)
-
-Save `droidforge-windows-x64.exe` in a folder you control and run it directly. It does not create shortcuts or an uninstall entry.
-
-The executable supplied for this audit is 19,590,144 bytes (18.68 MiB), Windows x64 PE32+. Static inspection found that this sample is unsigned and uses the Windows console subsystem. The release pipeline rebuilds binaries from source, so the published file may have different metadata and hash.
-
-If Windows reports a missing `VCRUNTIME140.dll`, install the Microsoft Visual C++ 2015–2022 Redistributable (x64) from Microsoft's [official download page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Only download binaries from the official repository and verify the release checksum.
+If Windows reports a missing `VCRUNTIME140.dll`, install the Microsoft Visual C++ 2015–2022 Redistributable (x64) from Microsoft's [official download page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
 ## Android development prerequisites
 

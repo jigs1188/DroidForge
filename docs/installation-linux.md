@@ -25,11 +25,11 @@ sudo apt-get install -y build-essential pkg-config cmake \
 
 Other distributions need equivalent runtime and development packages. The exact set depends on the display backend and libraries available on the system.
 
-## 2. Download and run
+## 2. Download or build
 
-After a tagged release is published, download the Linux x64 binary:
+Check the [GitHub Releases page](https://github.com/jigs1188/DroidForge/releases) for published Linux `droidforge-linux-x64` assets (produced when GitHub Actions CI runs on tagged releases). If no Linux binary is attached to the current release yet, build directly from source in Section 4 below.
 
-[Download DroidForge for Linux x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-linux-x64)
+If downloading `droidforge-linux-x64` from Releases:
 
 ```bash
 chmod +x ./droidforge-linux-x64

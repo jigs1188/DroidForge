@@ -8,18 +8,27 @@ DroidForge delivers core Android development workflows in a single portable desk
 
 ## Measured Benchmarks & Footprint
 
-All runtime numbers below were directly measured on the release Windows build (`target/release/droidforge.exe`, `v0.1.0`) on consumer hardware (**Intel Core i5-10210U @ 1.60 GHz, 19.8 GB RAM, Windows 11 Home Build 26300 x64**):
+All runtime numbers below were directly measured on the final release Windows build (`target/release/droidforge.exe`, `v0.1.0`) on consumer hardware (**Intel Core i5-10210U @ 1.60 GHz, 19.8 GB RAM, Windows 11 Home Build 26300 x64**):
 
 | Metric | Measured Result | Notes & Methodology |
 |---|---|---|
-| **Portable Executable Size** | **21.40 MiB** (`22.44 MB` / `22,437,888 bytes`) | Single PE32+ x86-64 GUI binary (`lto = "thin"`, `strip = "symbols"`), including bundled **Manrope** + **JetBrains Mono** fonts, SQLite, and GPUI 0.3 |
-| **Time to First Visible Window** | **671.5 ms median** (`676.7 ms mean`) | Measured with [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1) across 5 runs after 1 warm-up (`719.0`, `671.5`, `660.0`, `660.6`, `672.2 ms`) |
-| **Idle Working Set (RAM)** | **62.25 MiB** (Welcome) · **62.30 MiB** (IDE `--ide`) | Windows `Process.WorkingSet64` sampled ~1.2 s after launch |
-| **Idle Private Memory** | **31.07 MiB** (Welcome & IDE `--ide`) | Windows `Process.PrivateMemorySize64` sampled ~1.2 s after launch |
-| **Safety & Code Quality** | **`0` `unsafe` blocks** · **35/35 unit tests** | Workspace-enforced `unsafe_code = "forbid"`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo fmt` clean |
+| **Portable Executable Size** | **21.59 MiB** (`22.63 MB` / `22,633,984 bytes`) | Single PE32+ x86-64 GUI binary (`lto = "thin"`, `strip = "symbols"`), including bundled **Manrope** + **JetBrains Mono** fonts, SQLite, and GPUI 0.3 |
+| **Time to First Visible Window** | **666.6 ms median** (`665.1 ms mean`) | Measured with [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1) across 5 runs after 1 warm-up (`651.9`, `666.5`, `666.6`, `672.6`, `667.8 ms`) |
+| **Idle Working Set (RAM)** | **62.21–62.72 MiB** (Welcome / IDE / AI Chat) | Windows `Process.WorkingSet64` sampled ~1.2 s after launch (`63.73 MiB` in AI Providers) |
+| **Idle Private Memory** | **31.02–32.65 MiB** (IDE / AI Studio) | Windows `Process.PrivateMemorySize64` sampled ~1.2 s after launch |
+| **Safety & Code Quality** | **`0` `unsafe` blocks** · **39/39 unit tests** | Workspace-enforced `unsafe_code = "forbid"`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo fmt` clean |
 | **Modular Architecture** | **14 Cargo crates** | Clean separation across domain, persistence, ADB/devices, build, logcat, streaming, SDK, AI, and GPUI presentation |
 
-> **Why Rust + GPUI?** Traditional JVM/Electron IDEs ship multi-hundred-megabyte runtimes and consume gigabytes of RAM at idle. DroidForge compiles to a self-contained **21.40 MiB** native GPU-rendered executable that opens in **0.67 s** and idles at **~31 MiB private memory** (`~62 MiB` working set). See [Binary Size and Performance](docs/performance.md) for the exact binary hash and benchmark methodology.
+### Real Side-by-Side Comparison (Measured on the Same Windows Machine)
+
+| Tooling | Type | Measured On-Disk Size | Relative to DroidForge |
+|---|---|---:|---|
+| **DroidForge (`droidforge.exe`)** | Full GPU-rendered Rust + GPUI Android IDE | **21.59 MiB** (`22,633,984 bytes`) | **1× baseline** |
+| **Android Studio (`studio64.exe` install)** | Full JetBrains/JVM IDE (`D:\Program Files (x86)\Android`, v`251.26094.121.0-AI`) | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes` across `2,819` files) | **DroidForge is `145.3×` smaller on disk** |
+| **Google `platform-tools` folder** | Official Android CLI tools directory | **17.05 MiB** (`17,876,259 bytes`) | DroidForge is only **+4.54 MiB** larger for a full IDE |
+| **Google `adb.exe` standalone binary** | Single CLI binary (`v1.0.41 / 37.0.3`) | **8.26 MiB** (`8,659,608 bytes`) | Full DroidForge IDE is **`2.61×` the size of `adb.exe`** |
+
+> **Why Rust + GPUI?** Traditional JVM/Electron IDEs ship multi-gigabyte installations (`3.06 GiB` measured locally for Android Studio) and multi-hundred-megabyte runtimes. DroidForge compiles to a self-contained **21.59 MiB** native GPU-rendered executable — barely larger than Google's CLI `platform-tools` (`17.05 MiB`) — that opens in **0.67 s** and idles at **~31 MiB private memory**. See [Binary Size and Performance](docs/performance.md) for exact hashes, paths, and benchmark methodology.
 
 ---
 
@@ -60,31 +69,40 @@ Please report reproducible problems with operating system, tool versions and rel
 
 ## Downloads
 
-There is no published tagged release yet. After the first version tag passes CI, the following assets will be attached to the GitHub Release:
+Download published release assets from the [GitHub Releases page](https://github.com/jigs1188/DroidForge/releases/latest):
 
-| Platform | Download |
-|---|---|
-| Windows installer | [DroidForge-Setup-x64.exe](https://github.com/jigs1188/DroidForge/releases/latest/download/DroidForge-Setup-x64.exe) |
-| Windows portable | [droidforge-windows-x64.exe](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe) |
-| Linux x64 | [droidforge-linux-x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-linux-x64) |
-| macOS Apple Silicon | [droidforge-macos-arm64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-arm64) |
-| macOS Intel | [droidforge-macos-x64](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-macos-x64) |
-
-The Windows setup executable is generated from the release build with Inno Setup. It installs per-user and creates Start Menu shortcuts; a desktop shortcut is optional. The separate Windows portable `.exe` can be run directly. Linux and macOS assets are portable binaries, not installers. Releases include `SHA256SUMS.txt`.
+| Platform | Asset / Method | Availability |
+|---|---|---|
+| Windows x64 portable | [`droidforge-windows-x64.exe`](https://github.com/jigs1188/DroidForge/releases/latest/download/droidforge-windows-x64.exe) | Published on [v0.1.0 Release](https://github.com/jigs1188/DroidForge/releases/latest) |
+| Checksums | [`SHA256SUMS.txt`](https://github.com/jigs1188/DroidForge/releases/latest/download/SHA256SUMS.txt) | Published on [v0.1.0 Release](https://github.com/jigs1188/DroidForge/releases/latest) |
+| Windows x64 installer | `DroidForge-Setup-x64.exe` (Inno Setup) | Built by CI tag job (`publish-release`); or build from source below |
+| Linux x64 | `droidforge-linux-x64` | Built by CI tag job (`publish-release`); or build from source below |
+| macOS Apple Silicon / Intel | `droidforge-macos-arm64` / `droidforge-macos-x64` | Built by CI tag job (`publish-release`); or build from source below |
 
 See the [Windows](docs/installation-windows.md), [Linux](docs/installation-linux.md) and [macOS](docs/installation-macos.md) setup guides.
 
-**Windows binary footprint:** the verified release executable (`target/release/droidforge.exe`) is `22,437,888` bytes (**21.40 MiB / 22.44 MB**), PE32+ x86-64 (SHA-256 `d23d9a8198e38ad02014756a453c57be5fe04ce686505f2fe63a1ff80393fd0d`). It is a portable, unsigned `.exe` with bundled `Manrope` and `JetBrains Mono` typography, embedded SQLite, and GPUI 0.3. Windows builds are native **GUI-subsystem** executables (no console window) with an embedded icon and native title bar, and can be launched detached from a terminal via the Start Menu/Desktop shortcut. The automated release pipeline rebuilds binaries from the tagged source; its output may not be byte-for-byte identical to the local release file.
+**Windows binary footprint:** the verified release executable (`target/release/droidforge.exe`) is `22,633,984` bytes (**21.59 MiB / 22.63 MB**), PE32+ x86-64 (SHA-256 `90fdeb58f215c3b2eddc25316f431ad9e130d0cad593fb07fb932a46141f3e9a`). It is a portable, unsigned `.exe` with bundled `Manrope` and `JetBrains Mono` typography, embedded SQLite, and GPUI 0.3. Windows builds are native **GUI-subsystem** executables (no console window) with an embedded icon and native title bar, and can be launched detached from a terminal via the Start Menu/Desktop shortcut (`--ide`, `--ai`, and `--ai-providers` launch flags are also supported).
 
-**Startup & memory performance:** measured on Windows 11 Build 26300 (`Intel Core i5-10210U @ 1.60 GHz`, `19.8 GB RAM`) via [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1), DroidForge reaches its first visible window in **671.5 ms median** (**676.7 ms mean** across 5 runs after 1 warm-up) and idles at **62.25 MiB Working Set / 31.07 MiB Private Memory** in the Welcome Window (**62.30 MiB Working Set / 31.07 MiB Private Memory** in IDE mode `--ide`). See [Binary Size and Performance](docs/performance.md) for full details.
+**Startup & memory performance:** measured on Windows 11 Build 26300 (`Intel Core i5-10210U @ 1.60 GHz`, `19.8 GB RAM`) via [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1), DroidForge reaches its first visible window in **666.6 ms median** (**665.1 ms mean** across 5 runs after 1 warm-up) and idles at **62.21–62.72 MiB Working Set / 31.02–31.50 MiB Private Memory** across Welcome, IDE (`--ide`), and AI Chat (`--ai`). See [Binary Size and Performance](docs/performance.md) for full details.
+
+## Security & Privacy Architecture
+
+DroidForge treats local source code, device diagnostics, and API credentials as sensitive assets by default:
+
+- **Memory safety (`#![forbid(unsafe_code)]`)**: Workspace-wide Cargo lint forbids `unsafe` Rust across all 14 crates (`Cargo.toml`).
+- **OS Credential Vault (`SecretStore` via `keyring`)**: API keys are stored exclusively in Windows Credential Manager, macOS Keychain, or Linux Secret Service. SQLite stores only opaque `secret_ref` identifiers — never plaintext keys.
+- **Zero UI secret retention & masked clipboard**: Submitted API keys are wiped immediately from UI memory, hidden password fields block `Ctrl+C` clipboard exfiltration, and error diagnostics pass through `redact_secret`.
+- **HTTPS transport enforcement & header auth**: [`validate_provider_base_url`](crates/droidforge-ai/src/lib.rs) blocks non-HTTP schemes (`file://`, etc.) and refuses sending credentials over cleartext `http://` to remote non-loopback hosts. Gemini keys travel via `x-goog-api-key` headers rather than URL query parameters.
+- **Fail-closed remote AI consent gate**: Remote providers return `AiError::ConsentRequired` unless `user_consented: true` is explicitly granted before sending source code, Gradle errors, or Logcat excerpts. Local Ollama inference stays on-machine.
+- **Injection-safe process & project handling**: External CLIs (`adb`, `gradlew`, `scrcpy`, `emulator`) execute strictly via `ProcessSpec` program paths and argument arrays — never `cmd /C` or `sh -c` interpolation. New project creation rejects path-traversal segments, quotes, and malformed package names; SQLite queries are 100% parameterized, and Logcat/PTY buffers are strictly bounded with process-tree cleanup on cancel/shutdown.
 
 ## What's changed
 
+- **Live Multi-Provider AI Model Browser**: Browse working models directly from your API key or local endpoint across **OpenAI**, **Anthropic**, **Google Gemini** (auto-normalizing `models/` prefixes & `generateContent` capability), **Ollama**, and **OpenAI-Compatible** endpoints, with live search filtering and Chat/Providers quick switching.
 - **IntelliJ / Android Studio *Islands* UI & Welcome Studio**: floating rounded islands (`Obsidian Forge` dark & `Studio Daylight` light themes), unified IDE header with project switcher and grouped Run Widget, `Ctrl+K` Search Everywhere, SVG tool-window stripes, Android Studio template picker (`Empty Activity`, `Empty Views Activity`, `Bottom Navigation Views`), and an inline New Project Wizard.
 - **Bundled studio typography & vector iconography**: embedded `Manrope` UI font + `JetBrains Mono` code/metrics font and crisp native 24x24 SVG icons across all panels.
-- Windows builds are **GUI-subsystem** executables (no console window) with a native title bar, an embedded application icon, and one-click/detached launching — closing a terminal no longer closes the app.
-- Release CI & Windows installer packaging (`packaging/windows/droidforge.iss`, `SHA256SUMS`/per-artifact checksums, reproducible `Cargo.lock`).
-- Workspace quality gates enforced across all 14 pure-Rust crates: `unsafe_code = "forbid"`, `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and 35 passing unit tests.
+- **Security hardening & CI fixes**: HTTPS remote endpoint validation, strict project scaffold traversal checks, fixed Inno Setup `droidforge.iss` paths, and added tag-triggered `publish-release` automation in `.github/workflows/release.yml`.
+- **Workspace quality gates**: `unsafe_code = "forbid"`, `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and **39 passing unit tests**.
 
 ## Windows app
 
@@ -160,13 +178,13 @@ See the [manual hardware test checklist](docs/manual-testing.md).
 
 The AI Assistant includes a **Providers & API Keys** view. Open **AI Assistant → Providers & API Keys** to add or manage a provider. The Settings screen also contains an **AI Providers** section with a shortcut to provider configuration.
 
-Provider configuration in the current UI supports:
+Provider configuration in the current UI supports **live per-key model browsing** (`Browse Models`) alongside manual entry:
 
-- **OpenAI** — API key, model ID and optional base URL.
-- **Anthropic** — API key, model ID and optional base URL.
-- **Google Gemini** — API key, model ID and optional base URL.
-- **Ollama** — local server URL and installed-model discovery/refresh; no API key is required by default.
-- **OpenAI-compatible** — custom endpoint, model ID and optional API key.
+- **OpenAI** — API key, HTTPS endpoint, and live `/v1/models` browser (filters chat-capable models).
+- **Anthropic** — API key, HTTPS endpoint, and live `/v1/models` browser (`x-api-key` + `anthropic-version`).
+- **Google Gemini** — API key (`x-goog-api-key` header), HTTPS endpoint, and live `/v1beta/models` browser (`generateContent` filter + automatic `models/` prefix normalization).
+- **Ollama** — local server URL and live `/api/tags` installed-model browser; no API key is required.
+- **OpenAI-compatible** — custom endpoint, optional API key, and live `/v1/models` discovery.
 
 Saved providers can be edited, tested, selected as the default, cleared or deleted. Model IDs can be entered manually; suggested model presets are convenience values, not a guarantee that the model is available to your account.
 
