@@ -787,9 +787,19 @@ impl DroidForgeApp {
     }
 
     pub fn capture_screenshot(&mut self, serial: String, cx: &mut Context<Self>) {
+        let safe_serial: String = serial
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         let filename = format!(
             "droidforge_{}_{}.png",
-            serial.replace([':', '/'], "_"),
+            safe_serial,
             chrono::Utc::now().format("%Y%m%d_%H%M%S")
         );
         let output_path = std::env::temp_dir().join(filename);

@@ -20,6 +20,10 @@ use uuid::Uuid;
 pub enum BuildError {
     #[error("project '{0}' does not contain a Gradle Wrapper (gradlew / gradlew.bat)")]
     MissingGradleWrapper(String),
+    #[error(
+        "invalid Gradle task '{0}': task names cannot be empty, contain whitespace/control chars, or start with '-'"
+    )]
+    InvalidTask(String),
     #[error("build process error: {0}")]
     Process(#[from] ProcessError),
     #[error("build cancelled")]
@@ -125,6 +129,14 @@ impl BuildEngine for GradleBuildEngine {
 
 /// Plan the explicit `ProcessSpec` for invoking a Gradle Wrapper task.
 pub fn plan_gradle_task(project: &Project, task: &str) -> Result<ProcessSpec, BuildError> {
+    let trimmed = task.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(BuildError::InvalidTask(trimmed.to_string()));
+    }
+
     let wrapper = project
         .gradle_wrapper_path
         .as_ref()
@@ -132,7 +144,7 @@ pub fn plan_gradle_task(project: &Project, task: &str) -> Result<ProcessSpec, Bu
 
     Ok(ProcessSpec::new(wrapper)
         .working_dir(&project.root_path)
-        .arg(task)
+        .arg(trimmed)
         .arg("--console=plain")
         .timeout(None))
 }
@@ -241,5 +253,33 @@ mod tests {
             .expect("java diagnostic");
         assert_eq!(java.severity, DiagnosticSeverity::Warning);
         assert_eq!(java.line, Some(22));
+    }
+
+    #[test]
+    fn rejects_flag_and_shell_injection_in_gradle_tasks() {
+        let project = Project {
+            id: Uuid::new_v4(),
+            name: "Demo".to_string(),
+            root_path: PathBuf::from("."),
+            gradle_wrapper_path: Some(PathBuf::from("./gradlew")),
+            language: droidforge_domain::ProjectLanguage::Kotlin,
+            application_id: None,
+            compile_sdk: None,
+            min_sdk: None,
+            target_sdk: None,
+            modules: vec![],
+            last_opened_at: Utc::now(),
+            is_android_project: true,
+        };
+        assert!(plan_gradle_task(&project, "assembleDebug").is_ok());
+        assert!(plan_gradle_task(&project, ":app:testDebugUnitTest").is_ok());
+        assert!(matches!(
+            plan_gradle_task(&project, "--init-script=/tmp/evil.gradle"),
+            Err(BuildError::InvalidTask(_))
+        ));
+        assert!(matches!(
+            plan_gradle_task(&project, "assembleDebug && calc"),
+            Err(BuildError::InvalidTask(_))
+        ));
     }
 }

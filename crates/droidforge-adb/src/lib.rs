@@ -402,12 +402,7 @@ impl AdbClient for CliAdbClient {
         address: &str,
         cancel: CancellationToken,
     ) -> Result<String, AdbError> {
-        let trimmed = address.trim();
-        if trimmed.is_empty() {
-            return Err(AdbError::InvalidArgument(
-                "wireless device address cannot be empty".to_string(),
-            ));
-        }
+        let trimmed = validate_adb_tcp_target(address)?;
         self.run_simple(
             vec!["connect".to_string(), trimmed.to_string()],
             Duration::from_secs(20),
@@ -424,7 +419,8 @@ impl AdbClient for CliAdbClient {
         let args = if target.trim().is_empty() {
             vec!["disconnect".to_string()]
         } else {
-            vec!["disconnect".to_string(), target.trim().to_string()]
+            let clean = validate_adb_tcp_target(target)?;
+            vec!["disconnect".to_string(), clean.to_string()]
         };
         self.run_simple(args, Duration::from_secs(15), cancel).await
     }
@@ -435,9 +431,11 @@ impl AdbClient for CliAdbClient {
         key: &str,
         cancel: CancellationToken,
     ) -> Result<Option<String>, AdbError> {
+        let clean_serial = validate_adb_serial(serial)?;
+        let clean_key = validate_adb_prop_key(key)?;
         let exe = self.resolve_exe()?;
         let spec = ProcessSpec::new(exe)
-            .args(["-s", serial, "shell", "getprop", key])
+            .args(["-s", clean_serial, "shell", "getprop", clean_key])
             .timeout(Some(Duration::from_secs(8)));
         let output = self.runner.run(spec, cancel).await?;
         if !output.success {
@@ -456,11 +454,12 @@ impl AdbClient for CliAdbClient {
         serial: &str,
         cancel: CancellationToken,
     ) -> Result<HashMap<String, String>, AdbError> {
+        let clean_serial = validate_adb_serial(serial)?;
         let stdout = self
             .run_simple(
                 vec![
                     "-s".to_string(),
-                    serial.to_string(),
+                    clean_serial.to_string(),
                     "shell".to_string(),
                     "getprop".to_string(),
                 ],
@@ -478,13 +477,18 @@ impl AdbClient for CliAdbClient {
         replace: bool,
         cancel: CancellationToken,
     ) -> Result<String, AdbError> {
+        let clean_serial = validate_adb_serial(serial)?;
         if !apk_path.is_file() {
             return Err(AdbError::InvalidArgument(format!(
                 "APK file does not exist: {}",
                 apk_path.display()
             )));
         }
-        let mut args = vec!["-s".to_string(), serial.to_string(), "install".to_string()];
+        let mut args = vec![
+            "-s".to_string(),
+            clean_serial.to_string(),
+            "install".to_string(),
+        ];
         if replace {
             args.push("-r".to_string());
         }
@@ -499,16 +503,12 @@ impl AdbClient for CliAdbClient {
         package_name: &str,
         cancel: CancellationToken,
     ) -> Result<String, AdbError> {
-        let pkg = package_name.trim();
-        if pkg.is_empty() {
-            return Err(AdbError::InvalidArgument(
-                "package name cannot be empty".to_string(),
-            ));
-        }
+        let clean_serial = validate_adb_serial(serial)?;
+        let pkg = validate_android_package(package_name)?;
         self.run_simple(
             vec![
                 "-s".to_string(),
-                serial.to_string(),
+                clean_serial.to_string(),
                 "uninstall".to_string(),
                 pkg.to_string(),
             ],
@@ -524,16 +524,12 @@ impl AdbClient for CliAdbClient {
         package_name: &str,
         cancel: CancellationToken,
     ) -> Result<String, AdbError> {
-        let pkg = package_name.trim();
-        if pkg.is_empty() {
-            return Err(AdbError::InvalidArgument(
-                "package name cannot be empty".to_string(),
-            ));
-        }
+        let clean_serial = validate_adb_serial(serial)?;
+        let pkg = validate_android_package(package_name)?;
         self.run_simple(
             vec![
                 "-s".to_string(),
-                serial.to_string(),
+                clean_serial.to_string(),
                 "shell".to_string(),
                 "monkey".to_string(),
                 "-p".to_string(),
@@ -554,11 +550,12 @@ impl AdbClient for CliAdbClient {
         output_path: &Path,
         cancel: CancellationToken,
     ) -> Result<(), AdbError> {
+        let clean_serial = validate_adb_serial(serial)?;
         let remote_tmp = "/data/local/tmp/droidforge_screen.png";
         self.run_simple(
             vec![
                 "-s".to_string(),
-                serial.to_string(),
+                clean_serial.to_string(),
                 "shell".to_string(),
                 "screencap".to_string(),
                 "-p".to_string(),
@@ -568,13 +565,13 @@ impl AdbClient for CliAdbClient {
             cancel.clone(),
         )
         .await?;
-        self.pull_file(serial, remote_tmp, output_path, cancel.clone())
+        self.pull_file(clean_serial, remote_tmp, output_path, cancel.clone())
             .await?;
         let _ = self
             .run_simple(
                 vec![
                     "-s".to_string(),
-                    serial.to_string(),
+                    clean_serial.to_string(),
                     "shell".to_string(),
                     "rm".to_string(),
                     "-f".to_string(),
@@ -594,10 +591,11 @@ impl AdbClient for CliAdbClient {
         remote_path: &str,
         cancel: CancellationToken,
     ) -> Result<String, AdbError> {
+        let clean_serial = validate_adb_serial(serial)?;
         self.run_simple(
             vec![
                 "-s".to_string(),
-                serial.to_string(),
+                clean_serial.to_string(),
                 "push".to_string(),
                 local_path.to_string_lossy().to_string(),
                 remote_path.to_string(),
@@ -615,10 +613,11 @@ impl AdbClient for CliAdbClient {
         local_path: &Path,
         cancel: CancellationToken,
     ) -> Result<String, AdbError> {
+        let clean_serial = validate_adb_serial(serial)?;
         self.run_simple(
             vec![
                 "-s".to_string(),
-                serial.to_string(),
+                clean_serial.to_string(),
                 "pull".to_string(),
                 remote_path.to_string(),
                 local_path.to_string_lossy().to_string(),
@@ -635,9 +634,10 @@ impl AdbClient for CliAdbClient {
         stream_tx: mpsc::Sender<ProcessStreamLine>,
         cancel: CancellationToken,
     ) -> Result<(), AdbError> {
+        let clean_serial = validate_adb_serial(serial)?;
         let exe = self.resolve_exe()?;
         let spec = ProcessSpec::new(exe)
-            .args(["-s", serial, "logcat", "-v", "threadtime"])
+            .args(["-s", clean_serial, "logcat", "-v", "threadtime"])
             .timeout(None);
         match self.runner.run_streaming(spec, stream_tx, cancel).await {
             Ok(_) | Err(ProcessError::Cancelled { .. }) => Ok(()),
@@ -863,6 +863,74 @@ impl AdbClient for MockAdbClient {
     }
 }
 
+fn validate_adb_serial(serial: &str) -> Result<&str, AdbError> {
+    let trimmed = serial.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.len() > 128
+        || trimmed.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, ';' | '&' | '|' | '$' | '`' | '\'' | '"')
+        })
+    {
+        return Err(AdbError::InvalidArgument(format!(
+            "invalid device serial '{trimmed}'"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn validate_android_package(pkg: &str) -> Result<&str, AdbError> {
+    let trimmed = pkg.trim();
+    if trimmed.is_empty()
+        || !trimmed.contains('.')
+        || trimmed.contains("..")
+        || trimmed.starts_with('-')
+        || trimmed.len() > 200
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+    {
+        return Err(AdbError::InvalidArgument(format!(
+            "invalid Android package name '{trimmed}'"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn validate_adb_prop_key(key: &str) -> Result<&str, AdbError> {
+    let trimmed = key.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.len() > 128
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(AdbError::InvalidArgument(format!(
+            "invalid Android property key '{trimmed}'"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn validate_adb_tcp_target(addr: &str) -> Result<&str, AdbError> {
+    let trimmed = addr.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.len() > 256
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '_' | '[' | ']'))
+    {
+        return Err(AdbError::InvalidArgument(format!(
+            "invalid wireless ADB target '{trimmed}'"
+        )));
+    }
+    Ok(trimmed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -911,5 +979,22 @@ emulator-5554          unauthorized transport_id:5
         assert_eq!(rows[1].transport, DeviceTransport::Emulator);
         assert_eq!(rows[2].state, DeviceState::Offline);
         assert_eq!(rows[2].transport, DeviceTransport::TcpIp);
+    }
+
+    #[test]
+    fn rejects_shell_and_flag_injection_in_adb_arguments() {
+        assert!(validate_android_package("com.example.app").is_ok());
+        assert!(validate_android_package("com.evil; rm -rf /").is_err());
+        assert!(validate_android_package("-flag").is_err());
+
+        assert!(validate_adb_serial("emulator-5554").is_ok());
+        assert!(validate_adb_serial("192.168.1.42:5555").is_ok());
+        assert!(validate_adb_serial("-d; id").is_err());
+
+        assert!(validate_adb_prop_key("ro.build.version.sdk").is_ok());
+        assert!(validate_adb_prop_key("ro.model;id").is_err());
+
+        assert!(validate_adb_tcp_target("192.168.1.10:5555").is_ok());
+        assert!(validate_adb_tcp_target("--shell").is_err());
     }
 }

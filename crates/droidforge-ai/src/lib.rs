@@ -48,6 +48,31 @@ pub fn normalize_gemini_model_id(model: &str) -> &str {
     trimmed.strip_prefix("models/").unwrap_or(trimmed)
 }
 
+/// Reject dangerous URL path/query characters inside a model identifier used in URL paths.
+pub fn validate_model_id(model: &str) -> Result<String, AiError> {
+    let normalized = normalize_gemini_model_id(model);
+    if normalized.is_empty()
+        || normalized.contains("..")
+        || normalized
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '/' | '\\'))
+    {
+        return Err(AiError::InvalidUrl(format!(
+            "model identifier '{normalized}' contains invalid URL characters"
+        )));
+    }
+    Ok(normalized.to_string())
+}
+
+fn sanitize_error_body(text: &str, redact_key: &str) -> String {
+    let redacted = redact_secret(text, redact_key);
+    let mut out: String = redacted.chars().take(600).collect();
+    if redacted.chars().count() > 600 {
+        out.push_str("...");
+    }
+    out
+}
+
 /// Validate an AI endpoint URL and enforce HTTPS whenever API credentials are sent to non-loopback hosts.
 pub fn validate_provider_base_url(
     raw: &str,
@@ -225,25 +250,42 @@ pub struct HttpAiClient {
 
 impl HttpAiClient {
     pub fn new(secrets: Arc<dyn SecretStore>) -> Result<Self, AiError> {
+        // Never follow HTTP redirects automatically so API keys or prompts cannot leak cross-origin.
         let http = Client::builder()
             .timeout(DEFAULT_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| AiError::Network(e.to_string()))?;
         Ok(Self { http, secrets })
     }
 
     fn require_secret(&self, provider: &AiProviderConfig) -> Result<String, AiError> {
-        self.secrets
+        let secret = self
+            .secrets
             .get_secret(&provider.secret_ref)?
             .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| AiError::MissingApiKey(provider.secret_ref.clone()))
+            .ok_or_else(|| AiError::MissingApiKey(provider.secret_ref.clone()))?;
+        if secret.chars().any(char::is_control) {
+            return Err(AiError::InvalidUrl(
+                "stored API key contains invalid control characters".to_string(),
+            ));
+        }
+        Ok(secret)
     }
 
     fn optional_secret(&self, provider: &AiProviderConfig) -> Result<Option<String>, AiError> {
-        Ok(self
+        let opt = self
             .secrets
             .get_secret(&provider.secret_ref)?
-            .filter(|s| !s.trim().is_empty()))
+            .filter(|s| !s.trim().is_empty());
+        if let Some(ref s) = opt
+            && s.chars().any(char::is_control)
+        {
+            return Err(AiError::InvalidUrl(
+                "stored API key contains invalid control characters".to_string(),
+            ));
+        }
+        Ok(opt)
     }
 
     fn resolve_key(
@@ -254,7 +296,13 @@ impl HttpAiClient {
         if let Some(raw) = transient_api_key
             && !raw.trim().is_empty()
         {
-            return Ok(Some(raw.trim().to_string()));
+            let trimmed = raw.trim();
+            if trimmed.chars().any(char::is_control) {
+                return Err(AiError::InvalidUrl(
+                    "API key contains invalid control characters".to_string(),
+                ));
+            }
+            return Ok(Some(trimmed.to_string()));
         }
         match provider.kind {
             AiProviderKind::Ollama => Ok(None),
@@ -275,16 +323,20 @@ impl HttpAiClient {
             .to_string()
     }
 
-    async fn execute_json_get(
+    async fn execute_json_request(
         &self,
         provider_name: &str,
         url: String,
         kind: AiProviderKind,
         api_key: Option<&str>,
+        body: Option<&Value>,
         timeout: Duration,
     ) -> Result<Value, AiError> {
         let redact_key = api_key.unwrap_or("");
-        let mut req = self.http.get(url).timeout(timeout);
+        let mut req = match body {
+            Some(payload) => self.http.post(url).timeout(timeout).json(payload),
+            None => self.http.get(url).timeout(timeout),
+        };
         if let Some(key) = api_key {
             req = match kind {
                 AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => req.bearer_auth(key),
@@ -308,7 +360,7 @@ impl HttpAiClient {
             return Err(AiError::HttpStatus {
                 provider: provider_name.to_string(),
                 status: status.as_u16(),
-                body: redact_secret(&text, redact_key),
+                body: sanitize_error_body(&text, redact_key),
             });
         }
         serde_json::from_str(&text).map_err(|e| AiError::InvalidResponse(e.to_string()))
@@ -339,9 +391,14 @@ impl AiAssistantClient for HttpAiClient {
             });
         }
 
-        let base = Self::effective_base(provider);
-        let requires_tls = provider.kind.requires_api_key();
-        let _ = validate_provider_base_url(&base, requires_tls)?;
+        let api_key = self.resolve_key(provider, None)?;
+        let base = validate_provider_base_url(
+            &Self::effective_base(provider),
+            api_key.is_some() || provider.kind.requires_api_key(),
+        )?;
+        if provider.kind == AiProviderKind::Gemini {
+            let _ = validate_model_id(&provider.default_model)?;
+        }
 
         let user_content = if request.context.trim().is_empty() {
             request.prompt
@@ -349,39 +406,24 @@ impl AiAssistantClient for HttpAiClient {
             format!("{}\n\nContext:\n{}", request.prompt, request.context)
         };
 
-        let (url, body) = build_request_url_and_body(provider, &user_content);
+        let effective_provider = AiProviderConfig {
+            base_url: Some(base),
+            ..provider.clone()
+        };
+        let (url, body) = build_request_url_and_body(&effective_provider, &user_content);
+        let val = self
+            .execute_json_request(
+                &provider.name,
+                url,
+                provider.kind,
+                api_key.as_deref(),
+                Some(&body),
+                timeout,
+            )
+            .await?;
 
         match provider.kind {
             AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
-                // OpenAI strictly requires an API key; custom OpenAI-compatible local servers may omit it.
-                let api_key = if provider.kind == AiProviderKind::OpenAi {
-                    Some(self.require_secret(provider)?)
-                } else {
-                    self.optional_secret(provider)?
-                };
-                let redact_key = api_key.as_deref().unwrap_or("");
-                let mut req = self.http.post(url).timeout(timeout).json(&body);
-                if let Some(key) = &api_key {
-                    req = req.bearer_auth(key);
-                }
-                let resp = req
-                    .send()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), redact_key)))?;
-                let status = resp.status();
-                let text = resp
-                    .text()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), redact_key)))?;
-                if !status.is_success() {
-                    return Err(AiError::HttpStatus {
-                        provider: provider.name.clone(),
-                        status: status.as_u16(),
-                        body: redact_secret(&text, redact_key),
-                    });
-                }
-                let val: Value = serde_json::from_str(&text)
-                    .map_err(|e| AiError::InvalidResponse(e.to_string()))?;
                 val["choices"][0]["message"]["content"]
                     .as_str()
                     .map(ToString::to_string)
@@ -389,101 +431,24 @@ impl AiAssistantClient for HttpAiClient {
                         AiError::InvalidResponse("missing choices[0].message.content".to_string())
                     })
             }
-            AiProviderKind::Gemini => {
-                let api_key = self.require_secret(provider)?;
-                let resp = self
-                    .http
-                    .post(url)
-                    .timeout(timeout)
-                    .header("x-goog-api-key", &api_key)
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                let status = resp.status();
-                let text = resp
-                    .text()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                if !status.is_success() {
-                    return Err(AiError::HttpStatus {
-                        provider: provider.name.clone(),
-                        status: status.as_u16(),
-                        body: redact_secret(&text, &api_key),
-                    });
-                }
-                let val: Value = serde_json::from_str(&text)
-                    .map_err(|e| AiError::InvalidResponse(e.to_string()))?;
-                val["candidates"][0]["content"]["parts"][0]["text"]
-                    .as_str()
-                    .map(ToString::to_string)
-                    .ok_or_else(|| {
-                        AiError::InvalidResponse("missing Gemini candidate text".to_string())
-                    })
-            }
-            AiProviderKind::Anthropic => {
-                let api_key = self.require_secret(provider)?;
-                let resp = self
-                    .http
-                    .post(url)
-                    .timeout(timeout)
-                    .header("x-api-key", &api_key)
-                    .header("anthropic-version", "2023-06-01")
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                let status = resp.status();
-                let text = resp
-                    .text()
-                    .await
-                    .map_err(|e| AiError::Network(redact_secret(&e.to_string(), &api_key)))?;
-                if !status.is_success() {
-                    return Err(AiError::HttpStatus {
-                        provider: provider.name.clone(),
-                        status: status.as_u16(),
-                        body: redact_secret(&text, &api_key),
-                    });
-                }
-                let val: Value = serde_json::from_str(&text)
-                    .map_err(|e| AiError::InvalidResponse(e.to_string()))?;
-                val["content"][0]["text"]
-                    .as_str()
-                    .map(ToString::to_string)
-                    .ok_or_else(|| {
-                        AiError::InvalidResponse("missing Anthropic content[0].text".to_string())
-                    })
-            }
-            AiProviderKind::Ollama => {
-                let resp = self
-                    .http
-                    .post(url)
-                    .timeout(timeout)
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| AiError::Network(e.to_string()))?;
-                let status = resp.status();
-                let text = resp
-                    .text()
-                    .await
-                    .map_err(|e| AiError::Network(e.to_string()))?;
-                if !status.is_success() {
-                    return Err(AiError::HttpStatus {
-                        provider: provider.name.clone(),
-                        status: status.as_u16(),
-                        body: text,
-                    });
-                }
-                let val: Value = serde_json::from_str(&text)
-                    .map_err(|e| AiError::InvalidResponse(e.to_string()))?;
-                val["message"]["content"]
-                    .as_str()
-                    .map(ToString::to_string)
-                    .ok_or_else(|| {
-                        AiError::InvalidResponse("missing Ollama message.content".to_string())
-                    })
-            }
+            AiProviderKind::Gemini => val["candidates"][0]["content"]["parts"][0]["text"]
+                .as_str()
+                .map(ToString::to_string)
+                .ok_or_else(|| {
+                    AiError::InvalidResponse("missing Gemini candidate text".to_string())
+                }),
+            AiProviderKind::Anthropic => val["content"][0]["text"]
+                .as_str()
+                .map(ToString::to_string)
+                .ok_or_else(|| {
+                    AiError::InvalidResponse("missing Anthropic content[0].text".to_string())
+                }),
+            AiProviderKind::Ollama => val["message"]["content"]
+                .as_str()
+                .map(ToString::to_string)
+                .ok_or_else(|| {
+                    AiError::InvalidResponse("missing Ollama message.content".to_string())
+                }),
         }
     }
 
@@ -519,11 +484,12 @@ impl AiAssistantClient for HttpAiClient {
             AiProviderKind::Ollama => format!("{base}/api/tags"),
         };
         let val = self
-            .execute_json_get(
+            .execute_json_request(
                 &provider.name,
                 url,
                 provider.kind,
                 api_key.as_deref(),
+                None,
                 timeout,
             )
             .await?;
@@ -866,5 +832,27 @@ mod tests {
         let parsed_oll = parse_models_response(AiProviderKind::Ollama, &oll);
         assert_eq!(parsed_oll[0].id, "qwen2.5-coder:7b");
         assert_eq!(parsed_oll[0].owned_by.as_deref(), Some("7.6B"));
+    }
+
+    #[test]
+    fn rejects_url_injection_in_model_id_and_truncates_error_bodies() {
+        assert_eq!(
+            validate_model_id("models/gemini-2.5-flash").expect("valid"),
+            "gemini-2.5-flash"
+        );
+        assert!(matches!(
+            validate_model_id("gemini-2.5-flash?key=leak"),
+            Err(AiError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            validate_model_id("../admin/secrets"),
+            Err(AiError::InvalidUrl(_))
+        ));
+
+        let long_err = format!("err sk-test-secret1234 {}", "a".repeat(800));
+        let sanitized = sanitize_error_body(&long_err, "sk-test-secret1234");
+        assert!(!sanitized.contains("sk-test-secret1234"));
+        assert!(sanitized.contains("[REDACTED]"));
+        assert!(sanitized.ends_with("..."));
     }
 }

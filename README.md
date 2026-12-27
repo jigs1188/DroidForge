@@ -12,23 +12,23 @@ All runtime numbers below were directly measured on the final release Windows bu
 
 | Metric | Measured Result | Notes & Methodology |
 |---|---|---|
-| **Portable Executable Size** | **21.59 MiB** (`22.63 MB` / `22,633,984 bytes`) | Single PE32+ x86-64 GUI binary (`lto = "thin"`, `strip = "symbols"`), including bundled **Manrope** + **JetBrains Mono** fonts, SQLite, and GPUI 0.3 |
-| **Time to First Visible Window** | **666.6 ms median** (`665.1 ms mean`) | Measured with [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1) across 5 runs after 1 warm-up (`651.9`, `666.5`, `666.6`, `672.6`, `667.8 ms`) |
+| **Portable Executable Size** | **21.63 MiB** (`22.68 MB` / `22,678,016 bytes`) | Single PE32+ x86-64 GUI binary (`lto = "thin"`, `strip = "symbols"`), including bundled **Manrope** + **JetBrains Mono** fonts, SQLite, and GPUI 0.3 |
+| **Time to First Visible Window** | **651.2 ms median** (`578.0 ms mean`) | Measured with [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1) across 5 runs after 1 warm-up (`294.3`, `665.5`, `661.3`, `651.2`, `617.8 ms`) |
 | **Idle Working Set (RAM)** | **62.21–62.72 MiB** (Welcome / IDE / AI Chat) | Windows `Process.WorkingSet64` sampled ~1.2 s after launch (`63.73 MiB` in AI Providers) |
 | **Idle Private Memory** | **31.02–32.65 MiB** (IDE / AI Studio) | Windows `Process.PrivateMemorySize64` sampled ~1.2 s after launch |
-| **Safety & Code Quality** | **`0` `unsafe` blocks** · **39/39 unit tests** | Workspace-enforced `unsafe_code = "forbid"`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo fmt` clean |
+| **Safety & Code Quality** | **`0` `unsafe` blocks** · **42/42 unit tests** | Workspace-enforced `unsafe_code = "forbid"`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo fmt` clean |
 | **Modular Architecture** | **14 Cargo crates** | Clean separation across domain, persistence, ADB/devices, build, logcat, streaming, SDK, AI, and GPUI presentation |
 
 ### Real Side-by-Side Comparison (Measured on the Same Windows Machine)
 
 | Tooling | Type | Measured On-Disk Size | Relative to DroidForge |
 |---|---|---:|---|
-| **DroidForge (`droidforge.exe`)** | Full GPU-rendered Rust + GPUI Android IDE | **21.59 MiB** (`22,633,984 bytes`) | **1× baseline** |
-| **Android Studio (`studio64.exe` install)** | Full JetBrains/JVM IDE (`D:\Program Files (x86)\Android`, v`251.26094.121.0-AI`) | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes` across `2,819` files) | **DroidForge is `145.3×` smaller on disk** |
-| **Google `platform-tools` folder** | Official Android CLI tools directory | **17.05 MiB** (`17,876,259 bytes`) | DroidForge is only **+4.54 MiB** larger for a full IDE |
-| **Google `adb.exe` standalone binary** | Single CLI binary (`v1.0.41 / 37.0.3`) | **8.26 MiB** (`8,659,608 bytes`) | Full DroidForge IDE is **`2.61×` the size of `adb.exe`** |
+| **DroidForge (`droidforge.exe`)** | Full GPU-rendered Rust + GPUI Android IDE | **21.63 MiB** (`22,678,016 bytes`) | **1× baseline** |
+| **Android Studio (`studio64.exe` install)** | Full JetBrains/JVM IDE (`D:\Program Files (x86)\Android`, v`251.26094.121.0-AI`) | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes` across `2,819` files) | **DroidForge is `145.0×` smaller on disk** |
+| **Google `platform-tools` folder** | Official Android CLI tools directory | **17.05 MiB** (`17,876,259 bytes`) | DroidForge is only **+4.58 MiB** larger for a full IDE |
+| **Google `adb.exe` standalone binary** | Single CLI binary (`v1.0.41 / 37.0.3`) | **8.26 MiB** (`8,659,608 bytes`) | Full DroidForge IDE is **`2.62×` the size of `adb.exe`** |
 
-> **Why Rust + GPUI?** Traditional JVM/Electron IDEs ship multi-gigabyte installations (`3.06 GiB` measured locally for Android Studio) and multi-hundred-megabyte runtimes. DroidForge compiles to a self-contained **21.59 MiB** native GPU-rendered executable — barely larger than Google's CLI `platform-tools` (`17.05 MiB`) — that opens in **0.67 s** and idles at **~31 MiB private memory**. See [Binary Size and Performance](docs/performance.md) for exact hashes, paths, and benchmark methodology.
+> **Why Rust + GPUI?** Traditional JVM/Electron IDEs ship multi-gigabyte installations (`3.06 GiB` measured locally for Android Studio) and multi-hundred-megabyte runtimes. DroidForge compiles to a self-contained **21.63 MiB** native GPU-rendered executable — barely larger than Google's CLI `platform-tools` (`17.05 MiB`) — that opens in **0.65 s** and idles at **~31 MiB private memory**. See [Binary Size and Performance](docs/performance.md) for exact hashes, paths, and benchmark methodology.
 
 ---
 
@@ -81,9 +81,9 @@ Download published release assets from the [GitHub Releases page](https://github
 
 See the [Windows](docs/installation-windows.md), [Linux](docs/installation-linux.md) and [macOS](docs/installation-macos.md) setup guides.
 
-**Windows binary footprint:** the verified release executable (`target/release/droidforge.exe`) is `22,633,984` bytes (**21.59 MiB / 22.63 MB**), PE32+ x86-64 (SHA-256 `90fdeb58f215c3b2eddc25316f431ad9e130d0cad593fb07fb932a46141f3e9a`). It is a portable, unsigned `.exe` with bundled `Manrope` and `JetBrains Mono` typography, embedded SQLite, and GPUI 0.3. Windows builds are native **GUI-subsystem** executables (no console window) with an embedded icon and native title bar, and can be launched detached from a terminal via the Start Menu/Desktop shortcut (`--ide`, `--ai`, and `--ai-providers` launch flags are also supported).
+**Windows binary footprint:** the verified release executable (`target/release/droidforge.exe`) is `22,678,016` bytes (**21.63 MiB / 22.68 MB**), PE32+ x86-64 (SHA-256 `5d852c38bd7db511115e46faf3ea634a2f2e43a0ef3945e8f0baff4f3873018d`). It is a portable, unsigned `.exe` with bundled `Manrope` and `JetBrains Mono` typography, embedded SQLite, and GPUI 0.3. Windows builds are native **GUI-subsystem** executables (no console window) with an embedded icon and native title bar, and can be launched detached from a terminal via the Start Menu/Desktop shortcut (`--ide`, `--ai`, and `--ai-providers` launch flags are also supported).
 
-**Startup & memory performance:** measured on Windows 11 Build 26300 (`Intel Core i5-10210U @ 1.60 GHz`, `19.8 GB RAM`) via [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1), DroidForge reaches its first visible window in **666.6 ms median** (**665.1 ms mean** across 5 runs after 1 warm-up) and idles at **62.21–62.72 MiB Working Set / 31.02–31.50 MiB Private Memory** across Welcome, IDE (`--ide`), and AI Chat (`--ai`). See [Binary Size and Performance](docs/performance.md) for full details.
+**Startup & memory performance:** measured on Windows 11 Build 26300 (`Intel Core i5-10210U @ 1.60 GHz`, `19.8 GB RAM`) via [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1), DroidForge reaches its first visible window in **651.2 ms median** (**578.0 ms mean** across 5 runs after 1 warm-up) and idles at **62.21–62.72 MiB Working Set / 31.02–31.50 MiB Private Memory** across Welcome, IDE (`--ide`), and AI Chat (`--ai`). See [Binary Size and Performance](docs/performance.md) for full details.
 
 ## Security & Privacy Architecture
 
@@ -92,9 +92,9 @@ DroidForge treats local source code, device diagnostics, and API credentials as 
 - **Memory safety (`#![forbid(unsafe_code)]`)**: Workspace-wide Cargo lint forbids `unsafe` Rust across all 14 crates (`Cargo.toml`).
 - **OS Credential Vault (`SecretStore` via `keyring`)**: API keys are stored exclusively in Windows Credential Manager, macOS Keychain, or Linux Secret Service. SQLite stores only opaque `secret_ref` identifiers — never plaintext keys.
 - **Zero UI secret retention & masked clipboard**: Submitted API keys are wiped immediately from UI memory, hidden password fields block `Ctrl+C` clipboard exfiltration, and error diagnostics pass through `redact_secret`.
-- **HTTPS transport enforcement & header auth**: [`validate_provider_base_url`](crates/droidforge-ai/src/lib.rs) blocks non-HTTP schemes (`file://`, etc.) and refuses sending credentials over cleartext `http://` to remote non-loopback hosts. Gemini keys travel via `x-goog-api-key` headers rather than URL query parameters.
-- **Fail-closed remote AI consent gate**: Remote providers return `AiError::ConsentRequired` unless `user_consented: true` is explicitly granted before sending source code, Gradle errors, or Logcat excerpts. Local Ollama inference stays on-machine.
-- **Injection-safe process & project handling**: External CLIs (`adb`, `gradlew`, `scrcpy`, `emulator`) execute strictly via `ProcessSpec` program paths and argument arrays — never `cmd /C` or `sh -c` interpolation. New project creation rejects path-traversal segments, quotes, and malformed package names; SQLite queries are 100% parameterized, and Logcat/PTY buffers are strictly bounded with process-tree cleanup on cancel/shutdown.
+- **HTTPS transport, zero auto-redirects & header auth**: [`validate_provider_base_url`](crates/droidforge-ai/src/lib.rs) blocks non-HTTP schemes (`file://`, etc.) and refuses sending credentials over cleartext `http://` to remote non-loopback hosts. `HttpAiClient` disables automatic HTTP redirects (`Policy::none()`), rejects control characters in API keys and URL path/query chars in model IDs, sends Gemini keys strictly via `x-goog-api-key` headers, and redacts/truncates HTTP error bodies.
+- **Fail-closed remote AI consent gate**: Remote providers return `AiError::ConsentRequired` unless `user_consented: true` is explicitly granted before sending source code, Gradle errors, or Logcat excerpts. Local Ollama inference stays on-machine; zero telemetry or analytics exist.
+- **Injection-safe CLI & project handling**: External CLIs (`adb`, `gradlew`, `scrcpy`, `emulator`) execute strictly via `ProcessSpec` program paths and argument arrays — never `cmd /C` or `sh -c` interpolation. `CliAdbClient` validates device serials, TCP targets, property keys, and Android package identifiers before invoking `adb shell` commands; Gradle task execution rejects `-` flags; new project creation rejects path-traversal segments and quotes; SQLite queries are 100% parameterized, and Logcat/PTY buffers are strictly bounded with process-tree cleanup on shutdown.
 
 ## What's changed
 
@@ -102,7 +102,7 @@ DroidForge treats local source code, device diagnostics, and API credentials as 
 - **IntelliJ / Android Studio *Islands* UI & Welcome Studio**: floating rounded islands (`Obsidian Forge` dark & `Studio Daylight` light themes), unified IDE header with project switcher and grouped Run Widget, `Ctrl+K` Search Everywhere, SVG tool-window stripes, Android Studio template picker (`Empty Activity`, `Empty Views Activity`, `Bottom Navigation Views`), and an inline New Project Wizard.
 - **Bundled studio typography & vector iconography**: embedded `Manrope` UI font + `JetBrains Mono` code/metrics font and crisp native 24x24 SVG icons across all panels.
 - **Security hardening & CI fixes**: HTTPS remote endpoint validation, strict project scaffold traversal checks, fixed Inno Setup `droidforge.iss` paths, and added tag-triggered `publish-release` automation in `.github/workflows/release.yml`.
-- **Workspace quality gates**: `unsafe_code = "forbid"`, `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and **39 passing unit tests**.
+- **Workspace quality gates**: `unsafe_code = "forbid"`, `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and **42 passing unit tests**.
 
 ## Windows app
 

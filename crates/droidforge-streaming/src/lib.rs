@@ -114,14 +114,23 @@ impl ScreenStreamer for ScrcpyManager {
     }
 
     async fn start_session(&self, device_serial: &str) -> Result<StreamingSession, StreamingError> {
+        let clean_serial = device_serial.trim();
+        if clean_serial.is_empty()
+            || clean_serial.starts_with('-')
+            || clean_serial
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(StreamingError::SessionNotFound(device_serial.to_string()));
+        }
         let exe = self.resolve_exe()?;
         {
             let guard = self
                 .sessions
                 .lock()
                 .map_err(|_| StreamingError::LockPoisoned)?;
-            if guard.contains_key(device_serial) {
-                return Err(StreamingError::AlreadyStreaming(device_serial.to_string()));
+            if guard.contains_key(clean_serial) {
+                return Err(StreamingError::AlreadyStreaming(clean_serial.to_string()));
             }
         }
 
@@ -129,9 +138,9 @@ impl ScreenStreamer for ScrcpyManager {
         let mut cmd = Command::new(&exe);
         cmd.args([
             "-s",
-            device_serial,
+            clean_serial,
             "--window-title",
-            &format!("DroidForge Live Studio — {device_serial}"),
+            &format!("DroidForge Live Studio — {clean_serial}"),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

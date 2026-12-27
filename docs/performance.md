@@ -8,13 +8,13 @@ The release Windows executable built from the workspace (`target/release/droidfo
 
 | Property | Measurement |
 |---|---:|
-| File size | 22,633,984 bytes |
-| Binary size | 21.59 MiB (22.63 MB) |
+| File size | 22,678,016 bytes |
+| Binary size | 21.63 MiB (22.68 MB) |
 | Format | PE32+ |
 | Architecture | x86-64 |
 | Windows subsystem | GUI (Windows) |
 | Authenticode signature | Unsigned (portable `.exe`) |
-| SHA-256 | `90fdeb58f215c3b2eddc25316f431ad9e130d0cad593fb07fb932a46141f3e9a` |
+| SHA-256 | `5d852c38bd7db511115e46faf3ea634a2f2e43a0ef3945e8f0baff4f3873018d` |
 
 This is a portable standalone executable containing bundled `Manrope` and `JetBrains Mono` TrueType fonts, bundled SQLite (`rusqlite`), and GPU-accelerated `gpui` 0.3.0.
 
@@ -24,8 +24,8 @@ Measured on **Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz · 19.8 GB RAM · Micros
 
 | Metric | Result | Method / Sample Breakdown |
 |---|---:|---|
-| Time to first visible window (median) | **666.6 ms** | `scripts/measure-startup.ps1` (1 warm-up + 5 runs) |
-| Time to first visible window (mean) | **665.1 ms** | Samples: `651.9`, `666.5`, `666.6`, `672.6`, `667.8` ms |
+| Time to first visible window (median) | **651.2 ms** | `scripts/measure-startup.ps1` (1 warm-up + 5 runs) |
+| Time to first visible window (mean) | **578.0 ms** | Samples: `294.3`, `665.5`, `661.3`, `651.2`, `617.8` ms |
 | Idle Working Set (AI Chat `--ai`) | **62.25 MiB** | `Process.WorkingSet64` ~1.2 s after launch |
 | Idle Private Memory (AI Chat `--ai`) | **31.02 MiB** | `Process.PrivateMemorySize64` ~1.2 s after launch |
 | Idle Working Set (AI Providers `--ai-providers`) | **63.73 MiB** | `Process.WorkingSet64` ~1.2 s after launch |
@@ -35,10 +35,10 @@ Measured on **Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz · 19.8 GB RAM · Micros
 
 | Software / Binary | Measured Path | File / Directory Size | Relative Footprint |
 |---|---|---:|---|
-| **DroidForge (`droidforge.exe`)** | `target\release\droidforge.exe` | **21.59 MiB** (`22,633,984 bytes`) | **1× baseline** |
-| **Android Studio (`251.26094.121.0-AI`)** | `D:\Program Files (x86)\Android` | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes`, `2,819` files) | DroidForge is **145.3× smaller** |
-| **Android `platform-tools` folder** | `%LOCALAPPDATA%\Android\Sdk\platform-tools` | **17.05 MiB** (`17,876,259 bytes`) | Only **4.54 MiB** smaller than DroidForge |
-| **Standalone `adb.exe` (`1.0.41 / 37.0.3`)** | `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` | **8.26 MiB** (`8,659,608 bytes`) | DroidForge is **2.61× `adb.exe`** (daemon idle: `14.66 MiB` WS / `3.74 MiB` Private) |
+| **DroidForge (`droidforge.exe`)** | `target\release\droidforge.exe` | **21.63 MiB** (`22,678,016 bytes`) | **1× baseline** |
+| **Android Studio (`251.26094.121.0-AI`)** | `D:\Program Files (x86)\Android` | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes`, `2,819` files) | DroidForge is **145.0× smaller** |
+| **Android `platform-tools` folder** | `%LOCALAPPDATA%\Android\Sdk\platform-tools` | **17.05 MiB** (`17,876,259 bytes`) | Only **4.58 MiB** smaller than DroidForge |
+| **Standalone `adb.exe` (`1.0.41 / 37.0.3`)** | `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` | **8.26 MiB** (`8,659,608 bytes`) | DroidForge is **2.62× `adb.exe`** (daemon idle: `14.66 MiB` WS / `3.74 MiB` Private) |
 
 ## Startup measurement
 

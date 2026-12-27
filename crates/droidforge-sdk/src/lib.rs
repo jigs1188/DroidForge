@@ -116,6 +116,16 @@ impl SdkManager {
         avd_name: &str,
         cancel: CancellationToken,
     ) -> Result<(), String> {
+        let trimmed_avd = avd_name.trim();
+        if trimmed_avd.is_empty()
+            || trimmed_avd.starts_with('-')
+            || trimmed_avd.contains("..")
+            || trimmed_avd
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\'))
+        {
+            return Err("Invalid AVD name.".to_string());
+        }
         let Some(root) = self.find_sdk_root() else {
             return Err("Android SDK root not found.".to_string());
         };
@@ -125,15 +135,15 @@ impl SdkManager {
                 "Android emulator binary not found under $ANDROID_SDK_ROOT/emulator.".to_string(),
             );
         }
-        info!(avd = %avd_name, "launching emulator");
+        info!(avd = %trimmed_avd, "launching emulator");
         let mut cmd = tokio::process::Command::new(emu_bin);
-        cmd.arg("-avd").arg(avd_name);
+        cmd.arg("-avd").arg(trimmed_avd);
         if cancel.is_cancelled() {
             return Err("Launch cancelled.".to_string());
         }
         cmd.spawn()
             .map(|_| ())
-            .map_err(|e| format!("Failed to start emulator '{avd_name}': {e}"))
+            .map_err(|e| format!("Failed to start emulator '{trimmed_avd}': {e}"))
     }
 
     fn find_sdk_root(&self) -> Option<PathBuf> {
