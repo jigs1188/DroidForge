@@ -1,10 +1,8 @@
-//! Android Studio-inspired Welcome & Landing Window for DroidForge.
+//! IntelliJ IDEA / Android Studio New UI Welcome Window for DroidForge.
 //!
-//! Full-bleed Studio Welcome experience with:
-//! - Left Studio Rail (Projects, New Project, Customize, Learn & Prompts)
-//! - Searchable Recent Projects with deterministic 2-letter monograms & 1-click Open in Editor
-//! - Interactive Android Studio "New Project" Wizard wired to `AppCommand::CreateProject`
-//! - Live ADB / Android SDK / JDK / scrcpy / SQLite environment readiness telemetry
+//! Designed with strict Taffy/GPUI flex bounds (`min_w_0` / `min_h_0`), crisp vector SVG
+//! icons, interactive Android template cards, searchable recent projects, and live
+//! environment readiness telemetry — zero clipping down to `880x580`.
 
 use droidforge_domain::{DeviceState, NavSection, ThemeMode};
 use gpui::{
@@ -13,9 +11,10 @@ use gpui::{
 };
 
 use crate::components::{
-    droid_forge_mark, ide_accent_btn, ide_btn, keycap, project_monogram, status_badge,
-    studio_input_box,
+    droid_forge_mark, ide_accent_btn, ide_accent_icon_btn, ide_btn, ide_icon_btn, keycap,
+    project_monogram, status_badge, studio_input_box,
 };
+use crate::icons;
 use crate::state::{DroidForgeApp, FormField, ProjectTemplate, WelcomeTab};
 use crate::theme::{Palette, font, radius};
 
@@ -26,16 +25,25 @@ pub fn render(
 ) -> impl IntoElement {
     div()
         .size_full()
+        .min_w_0()
+        .min_h_0()
+        .p_2()
         .bg(p.bg_app)
         .font_family(font::UI)
         .flex()
         .flex_row()
+        .gap_2()
         .overflow_hidden()
         .child(render_welcome_rail(app, p, cx))
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .rounded(px(radius::CARD))
                 .bg(p.bg_editor)
+                .border_1()
+                .border_color(p.border)
                 .flex()
                 .flex_col()
                 .overflow_hidden()
@@ -66,50 +74,52 @@ fn render_welcome_rail(
     };
 
     div()
-        .w(px(248.0))
+        .w(px(214.0))
+        .flex_none()
         .h_full()
-        .p_4()
+        .min_h_0()
+        .p_3()
+        .rounded(px(radius::CARD))
         .bg(p.bg_sidebar)
-        .border_r_1()
+        .border_1()
         .border_color(p.border)
         .flex()
         .flex_col()
         .justify_between()
+        .overflow_hidden()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap_2()
                 .child(
                     div()
-                        .pb_3()
+                        .pb_2p5()
                         .border_b_1()
                         .border_color(p.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_2p5()
-                        .child(droid_forge_mark(34.0, p))
+                        .gap_2()
+                        .child(droid_forge_mark(30.0, p))
                         .child(
                             div()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .child(
                                     div()
                                         .font_weight(FontWeight::BOLD)
-                                        .text_sm()
+                                        .text_xs()
                                         .text_color(p.text_primary)
                                         .child("DroidForge"),
                                 )
                                 .child(
                                     div()
                                         .font_family(font::MONO)
-                                        .text_size(px(10.5))
+                                        .text_size(px(10.0))
                                         .text_color(p.text_muted)
-                                        .child(format!(
-                                            "Android IDE · v{}",
-                                            env!("CARGO_PKG_VERSION")
-                                        )),
+                                        .child(format!("Studio · v{}", env!("CARGO_PKG_VERSION"))),
                                 ),
                         ),
                 )
@@ -117,10 +127,10 @@ fn render_welcome_rail(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_0p5()
                         .child(rail_nav_item(
                             "wl-nav-projects",
-                            "PR",
+                            icons::FOLDER,
                             "Projects",
                             Some(format!("{}", app.projects.len())),
                             app.welcome_tab == WelcomeTab::Projects,
@@ -131,7 +141,7 @@ fn render_welcome_rail(
                         ))
                         .child(rail_nav_item(
                             "wl-nav-new",
-                            "NP",
+                            icons::FOLDER_PLUS,
                             "New Project",
                             None,
                             app.welcome_tab == WelcomeTab::NewProject,
@@ -142,7 +152,7 @@ fn render_welcome_rail(
                         ))
                         .child(rail_nav_item(
                             "wl-nav-custom",
-                            "TH",
+                            icons::PALETTE,
                             "Customize",
                             None,
                             app.welcome_tab == WelcomeTab::Customize,
@@ -153,7 +163,7 @@ fn render_welcome_rail(
                         ))
                         .child(rail_nav_item(
                             "wl-nav-learn",
-                            "AI",
+                            icons::BOOK,
                             "Learn & Prompts",
                             None,
                             app.welcome_tab == WelcomeTab::Learn,
@@ -170,24 +180,27 @@ fn render_welcome_rail(
                         .border_color(p.border_subtle)
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_0p5()
                         .child(rail_action_link(
                             "wl-go-sdk",
-                            "SDK & AVD Manager",
+                            icons::LAYERS,
+                            "SDK & AVDs",
                             p,
                             cx,
                             |this, cx| this.navigate(NavSection::SdkManager, cx),
                         ))
                         .child(rail_action_link(
                             "wl-go-dev",
-                            "Device Manager",
+                            icons::SMARTPHONE,
+                            "Devices",
                             p,
                             cx,
                             |this, cx| this.navigate(NavSection::Devices, cx),
                         ))
                         .child(rail_action_link(
                             "wl-go-ai",
-                            "AI Assistant Studio",
+                            icons::SPARKLES,
+                            "AI Studio",
                             p,
                             cx,
                             |this, cx| this.navigate(NavSection::AiAssistant, cx),
@@ -196,74 +209,87 @@ fn render_welcome_rail(
         )
         .child(
             div()
-                .p_3()
+                .p_2p5()
                 .rounded(px(radius::MD))
                 .bg(p.bg_panel)
                 .border_1()
                 .border_color(p.border)
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_1p5()
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_xs()
-                        .text_color(p.text_primary)
-                        .child("Environment Health"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                .child(icons::icon(icons::CHECK_SHIELD, 12.0, p.android))
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(11.0))
+                                        .text_color(p.text_primary)
+                                        .child("Environment"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("wl-setup-check")
+                                .text_size(px(10.5))
+                                .text_color(p.accent)
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_setup_view(cx);
+                                }))
+                                .child("Diagnose"),
+                        ),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_0p5()
                         .child(health_line(
-                            "ADB Bridge",
+                            "ADB",
                             if adb_ok { "Ready" } else { "Missing" },
                             adb_ok,
                             p,
                         ))
                         .child(health_line(
-                            "Android SDK",
+                            "SDK",
                             if sdk_ok { "Detected" } else { "Not set" },
                             sdk_ok,
                             p,
                         ))
                         .child(health_line(
-                            "Devices Online",
-                            &format!("{online_count}"),
+                            "Online",
+                            &format!("{online_count} device(s)"),
                             online_count > 0,
                             p,
                         )),
                 )
-                .child(
-                    div()
-                        .pt_1()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .child(ide_btn(
-                            "wl-setup-check",
-                            "Run Setup Diagnostics",
-                            p,
-                            cx,
-                            |this, cx| this.toggle_setup_view(cx),
-                        ))
-                        .child(ide_accent_btn(
-                            "wl-enter-ide",
-                            "Open IDE Workspace",
-                            p.accent,
-                            p.bg_editor,
-                            cx,
-                            |this, cx| this.navigate(NavSection::Inspector, cx),
-                        )),
-                ),
+                .child(ide_accent_icon_btn(
+                    "wl-enter-ide",
+                    icons::CODE,
+                    "Open IDE Workspace",
+                    p.accent,
+                    p.bg_editor,
+                    cx,
+                    |this, cx| this.navigate(NavSection::Inspector, cx),
+                )),
         )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn rail_nav_item(
     id: &'static str,
-    code: &'static str,
+    svg_data: &'static [u8],
     label: &'static str,
     badge: Option<String>,
     active: bool,
@@ -274,8 +300,8 @@ fn rail_nav_item(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .h(px(34.0))
-        .px_2p5()
+        .h(px(30.0))
+        .px_2()
         .rounded(px(radius::SM))
         .bg(if active { p.bg_active } else { p.bg_sidebar })
         .border_1()
@@ -293,20 +319,11 @@ fn rail_nav_item(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded(px(4.0))
-                        .bg(p.bg_floating)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .font_family(font::MONO)
-                        .text_size(px(9.5))
-                        .text_color(if active { tint } else { p.text_secondary })
-                        .child(code),
-                )
+                .child(icons::icon(
+                    svg_data,
+                    14.0,
+                    if active { tint } else { p.text_secondary },
+                ))
                 .child(
                     div()
                         .font_weight(if active {
@@ -338,6 +355,7 @@ fn rail_nav_item(
 
 fn rail_action_link(
     id: &'static str,
+    svg_data: &'static [u8],
     label: &'static str,
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
@@ -345,16 +363,19 @@ fn rail_action_link(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .h(px(28.0))
-        .px_2p5()
+        .h(px(26.0))
+        .px_2()
         .rounded(px(radius::SM))
         .hover(move |s| s.bg(p.bg_hover).text_color(p.text_primary))
         .flex()
+        .flex_row()
         .items_center()
+        .gap_2()
         .text_xs()
         .text_color(p.text_secondary)
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(icons::icon(svg_data, 13.0, p.text_muted))
         .child(label)
 }
 
@@ -364,7 +385,7 @@ fn health_line(label: &'static str, val: &str, ok: bool, p: Palette) -> impl Int
         .flex_row()
         .items_center()
         .justify_between()
-        .text_xs()
+        .text_size(px(11.0))
         .child(div().text_color(p.text_secondary).child(label))
         .child(
             div()
@@ -372,7 +393,7 @@ fn health_line(label: &'static str, val: &str, ok: bool, p: Palette) -> impl Int
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if ok {
+                .child(div().w(px(5.5)).h(px(5.5)).rounded_full().bg(if ok {
                     p.android
                 } else {
                     p.warning
@@ -380,7 +401,7 @@ fn health_line(label: &'static str, val: &str, ok: bool, p: Palette) -> impl Int
                 .child(
                     div()
                         .font_family(font::MONO)
-                        .text_size(px(10.5))
+                        .text_size(px(10.0))
                         .text_color(if ok { p.text_primary } else { p.warning })
                         .child(val.to_string()),
                 ),
@@ -421,7 +442,7 @@ fn render_projects_stage(
         match &app.readiness {
             Some(r) => (
                 if r.adb.available {
-                    format!("ADB {}", r.adb.version.as_deref().unwrap_or("Ready"))
+                    "ADB Ready".to_string()
                 } else {
                     "ADB Missing".to_string()
                 },
@@ -431,7 +452,7 @@ fn render_projects_stage(
                     p.warning
                 },
                 if r.sdk.sdk_root.is_some() {
-                    format!("{} SDK Platform(s)", r.sdk.installed_platforms.len())
+                    format!("{} SDK", r.sdk.installed_platforms.len())
                 } else {
                     "SDK Not Set".to_string()
                 },
@@ -441,9 +462,9 @@ fn render_projects_stage(
                     p.warning
                 },
                 if r.scrcpy_available {
-                    "scrcpy Ready".to_string()
+                    "scrcpy".to_string()
                 } else {
-                    "scrcpy Optional".to_string()
+                    "No scrcpy".to_string()
                 },
                 if r.scrcpy_available {
                     p.cyan
@@ -453,11 +474,11 @@ fn render_projects_stage(
                 r.using_mock_backend,
             ),
             None => (
-                "Probing ADB...".to_string(),
+                "ADB...".to_string(),
                 p.text_muted,
-                "Probing SDK...".to_string(),
+                "SDK...".to_string(),
                 p.text_muted,
-                "Checking scrcpy...".to_string(),
+                "scrcpy...".to_string(),
                 p.text_muted,
                 false,
             ),
@@ -465,27 +486,33 @@ fn render_projects_stage(
 
     div()
         .size_full()
-        .p_6()
+        .min_w_0()
+        .min_h_0()
+        .p_4()
         .flex()
         .flex_col()
-        .gap_5()
+        .gap_3()
         .overflow_hidden()
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap_4()
+                .gap_3()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_0p5()
                         .child(
                             div()
                                 .font_weight(FontWeight::BOLD)
-                                .text_size(px(24.0))
+                                .text_size(px(20.0))
                                 .text_color(p.text_primary)
                                 .child("Welcome to DroidForge"),
                         )
@@ -493,33 +520,39 @@ fn render_projects_stage(
                             div()
                                 .text_xs()
                                 .text_color(p.text_secondary)
-                                .child("Pure-Rust Android Studio — open a Gradle project, scaffold an app, or run directly on USB/AVD devices."),
+                                .child("Pure-Rust Android Studio — Gradle, ADB, Logcat & AI."),
                         ),
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_2()
-                        .child(ide_accent_btn(
+                        .gap_1p5()
+                        .child(ide_accent_icon_btn(
                             "wl-btn-new",
-                            "+ New Project",
+                            icons::FOLDER_PLUS,
+                            "New Project",
                             p.android,
                             p.bg_app,
                             cx,
                             |this, cx| this.open_new_project_wizard(cx),
                         ))
-                        .child(ide_btn(
+                        .child(ide_icon_btn(
                             "wl-btn-open",
+                            icons::FOLDER,
+                            p.accent,
                             "Open...",
                             p,
                             cx,
                             |this, cx| this.open_project_dialog(cx),
                         ))
-                        .child(ide_btn(
+                        .child(ide_icon_btn(
                             "wl-btn-editor",
-                            "Open Editor",
+                            icons::CODE,
+                            p.text_secondary,
+                            "Editor",
                             p,
                             cx,
                             |this, cx| this.navigate(NavSection::Inspector, cx),
@@ -529,61 +562,69 @@ fn render_projects_stage(
         .children(mock_banner.then(|| {
             div()
                 .px_3()
-                .py_1p5()
+                .py_1()
                 .rounded(px(radius::SM))
                 .bg(p.bg_panel)
                 .border_1()
                 .border_color(p.warning)
                 .text_xs()
                 .text_color(p.warning)
-                .child("Mock ADB backend active — devices shown are synthetic development fixtures.")
+                .child(
+                    "Mock ADB backend active — devices shown are synthetic development fixtures.",
+                )
         }))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().child(studio_input_box(
+                .child(div().flex_1().min_w_0().child(studio_input_box(
                     "wl-search-projects",
                     &app.project_search_query,
-                    "Search projects by name, package ID, or directory...",
+                    "Search projects by name, package ID, or path...",
                     app.active_form_field == Some(FormField::WelcomeProjectSearch),
                     p,
                     cx,
                     FormField::WelcomeProjectSearch,
                 )))
-                .child(ide_btn("wl-refresh-adb", "Refresh ADB", p, cx, |this, cx| {
-                    this.refresh_devices(cx);
-                }))
+                .child(ide_icon_btn(
+                    "wl-refresh-adb",
+                    icons::REFRESH,
+                    p.text_secondary,
+                    "Refresh",
+                    p,
+                    cx,
+                    |this, cx| this.refresh_devices(cx),
+                ))
                 .child(
                     div()
                         .id("wl-search-everywhere")
-                        .h(px(32.0))
-                        .px_2p5()
+                        .h(px(30.0))
+                        .px_2()
+                        .flex_none()
                         .rounded(px(radius::SM))
                         .bg(p.bg_panel)
                         .border_1()
                         .border_color(p.border)
-                        .hover(move |s| s.bg(p.bg_hover))
+                        .hover(move |s| s.bg(p.bg_hover).border_color(p.accent))
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_1p5()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_command_palette(cx)))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.text_secondary)
-                                .child("Search Everywhere"),
-                        )
+                        .child(icons::icon(icons::SEARCH, 12.5, p.text_muted))
                         .child(keycap("Ctrl+K", p)),
                 ),
         )
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .min_h_0()
                 .rounded(px(radius::CARD))
                 .bg(p.bg_sidebar)
                 .border_1()
@@ -593,8 +634,9 @@ fn render_projects_stage(
                 .overflow_hidden()
                 .child(
                     div()
-                        .px_4()
-                        .py_2p5()
+                        .px_3p5()
+                        .py_2()
+                        .flex_none()
                         .bg(p.bg_panel)
                         .border_b_1()
                         .border_color(p.border)
@@ -607,83 +649,40 @@ fn render_projects_stage(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_xs()
                                 .text_color(p.text_primary)
-                                .child(format!("Recent Projects ({})", filtered_projects.len())),
+                                .child(if app.projects.is_empty() {
+                                    "Quick Start — Android Studio Templates".to_string()
+                                } else {
+                                    format!("Recent Projects ({})", filtered_projects.len())
+                                }),
                         )
                         .child(
                             div()
                                 .font_family(font::MONO)
-                                .text_size(px(10.5))
+                                .text_size(px(10.0))
                                 .text_color(p.text_muted)
-                                .child("Click any project to open in Editor"),
+                                .child(if app.projects.is_empty() {
+                                    "Kotlin DSL · API 35"
+                                } else {
+                                    "Click to open in Editor"
+                                }),
                         ),
                 )
                 .child(
                     div()
                         .flex_1()
-                        .p_2()
+                        .min_w_0()
+                        .min_h_0()
+                        .p_2p5()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_1p5()
                         .overflow_hidden()
                         .children(if app.projects.is_empty() {
-                            vec![
-                                div()
-                                    .size_full()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap_3()
-                                    .p_6()
-                                    .child(droid_forge_mark(48.0, p))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_base()
-                                            .text_color(p.text_primary)
-                                            .child("Start a new Android project or open an existing Gradle workspace"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.text_secondary)
-                                            .child("Scaffolds settings.gradle.kts, app/build.gradle.kts, AndroidManifest.xml, and MainActivity.kt in milliseconds."),
-                                    )
-                                    .child(
-                                        div()
-                                            .pt_1()
-                                            .flex()
-                                            .flex_row()
-                                            .gap_2()
-                                            .child(ide_accent_btn(
-                                                "wl-empty-new",
-                                                "Create Android Project",
-                                                p.android,
-                                                p.bg_app,
-                                                cx,
-                                                |this, cx| this.open_new_project_wizard(cx),
-                                            ))
-                                            .child(ide_btn(
-                                                "wl-empty-open",
-                                                "Open Existing Folder...",
-                                                p,
-                                                cx,
-                                                |this, cx| this.open_project_dialog(cx),
-                                            ))
-                                            .child(ide_btn(
-                                                "wl-empty-mock",
-                                                "Toggle Mock ADB",
-                                                p,
-                                                cx,
-                                                |this, cx| this.toggle_mock_adb(cx),
-                                            )),
-                                    )
-                                    .into_any_element(),
-                            ]
+                            vec![render_empty_quick_start(p, cx).into_any_element()]
                         } else if filtered_projects.is_empty() {
                             vec![
                                 div()
-                                    .p_6()
+                                    .p_4()
                                     .text_xs()
                                     .text_color(p.text_muted)
                                     .child("No projects match your search filter.")
@@ -692,7 +691,7 @@ fn render_projects_stage(
                         } else {
                             filtered_projects
                                 .into_iter()
-                                .take(8)
+                                .take(6)
                                 .map(|proj| {
                                     let id = proj.id;
                                     let is_selected = app.selected_project_id == Some(id);
@@ -708,14 +707,10 @@ fn render_projects_stage(
 
                                     div()
                                         .id(SharedString::from(format!("wl-proj-{id}")))
-                                        .px_3()
-                                        .py_2p5()
+                                        .px_2p5()
+                                        .py_2()
                                         .rounded(px(radius::SM))
-                                        .bg(if is_selected {
-                                            p.bg_active
-                                        } else {
-                                            p.bg_sidebar
-                                        })
+                                        .bg(if is_selected { p.bg_active } else { p.bg_panel })
                                         .border_1()
                                         .border_color(if is_selected {
                                             p.accent
@@ -723,30 +718,29 @@ fn render_projects_stage(
                                             p.border_subtle
                                         })
                                         .hover(move |s| {
-                                            s.bg(if is_selected {
-                                                p.bg_active
-                                            } else {
-                                                p.bg_hover
-                                            })
+                                            s.bg(if is_selected { p.bg_active } else { p.bg_hover })
                                         })
                                         .flex()
                                         .flex_row()
                                         .items_center()
                                         .justify_between()
-                                        .gap_3()
+                                        .gap_2()
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.open_project_in_editor(id, cx);
                                         }))
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .flex()
                                                 .flex_row()
                                                 .items_center()
-                                                .gap_3()
-                                                .child(project_monogram(&proj.name, 34.0, p))
+                                                .gap_2p5()
+                                                .child(project_monogram(&proj.name, 30.0, p))
                                                 .child(
                                                     div()
+                                                        .min_w_0()
                                                         .flex()
                                                         .flex_col()
                                                         .gap_0p5()
@@ -768,7 +762,7 @@ fn render_projects_stage(
                                                                 .child(
                                                                     div()
                                                                         .font_family(font::MONO)
-                                                                        .text_size(px(10.5))
+                                                                        .text_size(px(10.0))
                                                                         .text_color(p.cyan)
                                                                         .child(pkg),
                                                                 ),
@@ -776,7 +770,7 @@ fn render_projects_stage(
                                                         .child(
                                                             div()
                                                                 .font_family(font::MONO)
-                                                                .text_size(px(10.5))
+                                                                .text_size(px(10.0))
                                                                 .text_color(p.text_muted)
                                                                 .child(
                                                                     proj.root_path
@@ -788,13 +782,14 @@ fn render_projects_stage(
                                         )
                                         .child(
                                             div()
+                                                .flex_none()
                                                 .flex()
                                                 .flex_row()
                                                 .items_center()
-                                                .gap_2()
+                                                .gap_1p5()
                                                 .child(
                                                     div()
-                                                        .px_2()
+                                                        .px_1p5()
                                                         .py_0p5()
                                                         .rounded(px(4.0))
                                                         .bg(p.bg_floating)
@@ -805,7 +800,7 @@ fn render_projects_stage(
                                                 )
                                                 .child(
                                                     div()
-                                                        .px_2()
+                                                        .px_1p5()
                                                         .py_0p5()
                                                         .rounded(px(4.0))
                                                         .bg(p.bg_floating)
@@ -833,45 +828,296 @@ fn render_projects_stage(
         .child(
             div()
                 .pt_2()
+                .flex_none()
                 .border_t_1()
                 .border_color(p.border_subtle)
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap_2()
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_2()
+                        .gap_1p5()
                         .child(status_badge(adb_badge, adb_color, p))
                         .child(status_badge(sdk_badge, sdk_color, p))
                         .child(status_badge(scrcpy_badge, scrcpy_color, p)),
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_1p5()
-                        .child(ide_btn("wl-quick-build", "Builds", p, cx, |this, cx| {
-                            this.navigate(NavSection::BuildManager, cx);
-                        }))
-                        .child(ide_btn("wl-quick-logcat", "Logcat", p, cx, |this, cx| {
-                            this.navigate(NavSection::Logcat, cx);
-                        }))
-                        .child(ide_btn(
+                        .gap_1()
+                        .child(ide_icon_btn(
+                            "wl-quick-build",
+                            icons::HAMMER,
+                            p.warning,
+                            "Builds",
+                            p,
+                            cx,
+                            |this, cx| this.navigate(NavSection::BuildManager, cx),
+                        ))
+                        .child(ide_icon_btn(
+                            "wl-quick-logcat",
+                            icons::LOGCAT,
+                            p.cyan,
+                            "Logcat",
+                            p,
+                            cx,
+                            |this, cx| this.navigate(NavSection::Logcat, cx),
+                        ))
+                        .child(ide_icon_btn(
                             "wl-quick-mirror",
-                            "Live Mirror",
+                            icons::CAST,
+                            p.android,
+                            "Mirror",
                             p,
                             cx,
                             |this, cx| this.navigate(NavSection::LiveStudio, cx),
                         ))
-                        .child(ide_btn("wl-quick-ai", "AI Studio", p, cx, |this, cx| {
-                            this.navigate(NavSection::AiAssistant, cx);
+                        .child(ide_icon_btn(
+                            "wl-quick-ai",
+                            icons::SPARKLES,
+                            p.purple,
+                            "AI",
+                            p,
+                            cx,
+                            |this, cx| this.navigate(NavSection::AiAssistant, cx),
+                        )),
+                ),
+        )
+}
+
+fn render_empty_quick_start(p: Palette, cx: &mut Context<DroidForgeApp>) -> impl IntoElement {
+    let starter_cards = [
+        (
+            "qs-tpl-compose",
+            ProjectTemplate::EmptyActivity,
+            "Compose + Material 3",
+        ),
+        (
+            "qs-tpl-views",
+            ProjectTemplate::EmptyViewsActivity,
+            "AppCompat + XML",
+        ),
+        (
+            "qs-tpl-nav",
+            ProjectTemplate::BottomNavigationViews,
+            "Bottom Nav Tabs",
+        ),
+    ];
+
+    let quick_prompts = [
+        (
+            "qs-ai-compose",
+            "Compose M3 Screen",
+            "Generate a Material 3 Jetpack Compose screen with ViewModel state hoisting and @Preview.",
+        ),
+        (
+            "qs-ai-gradle",
+            "Fix Gradle Sync",
+            "Diagnose Gradle Kotlin DSL dependency conflicts and suggest minimal build.gradle.kts fixes.",
+        ),
+        (
+            "qs-ai-crash",
+            "Logcat Crash Audit",
+            "Inspect an Android exception stacktrace and provide a lifecycle-safe Kotlin fix.",
+        ),
+        (
+            "qs-ai-perf",
+            "Startup Profiler",
+            "Audit Android Application.onCreate() and MainActivity rendering for cold-start bottlenecks.",
+        ),
+    ];
+
+    div()
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .justify_start()
+        .gap_3()
+        .child(
+            // Row 1: 2 crisp Template Cards (never overflows narrow screens)
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .gap_2p5()
+                .children(starter_cards.into_iter().map(|(id, tpl, subtitle)| {
+                    div()
+                        .id(id)
+                        .flex_1()
+                        .min_w_0()
+                        .p_2p5()
+                        .rounded(px(radius::MD))
+                        .bg(p.bg_panel)
+                        .border_1()
+                        .border_color(p.border)
+                        .hover(move |s| s.bg(p.bg_hover).border_color(p.accent))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_new_proj_template(tpl, cx);
+                            this.open_new_project_wizard(cx);
+                        }))
+                        .child(template_wireframe(tpl, true, p))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .font_family(font::MONO)
+                                        .text_size(px(9.5))
+                                        .text_color(p.android)
+                                        .child(tpl.badge()),
+                                )
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_xs()
+                                        .text_color(p.text_primary)
+                                        .child(tpl.label()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(p.text_secondary)
+                                        .child(subtitle),
+                                ),
+                        )
+                })),
+        )
+        .child(
+            // Row 2: Open Gradle repo / Mock ADB
+            div()
+                .w_full()
+                .min_w_0()
+                .p_2p5()
+                .rounded(px(radius::MD))
+                .bg(p.bg_panel)
+                .border_1()
+                .border_color(p.border_subtle)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .text_color(p.text_primary)
+                                .child("Open an existing Android Gradle repository"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(p.text_secondary)
+                                .child(
+                                    "Inspect Gradle modules, edit Kotlin/XML, or enable Mock ADB.",
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .gap_1p5()
+                        .child(ide_icon_btn(
+                            "qs-open-folder",
+                            icons::FOLDER,
+                            p.accent,
+                            "Open Folder...",
+                            p,
+                            cx,
+                            |this, cx| this.open_project_dialog(cx),
+                        ))
+                        .child(ide_btn("qs-mock-adb", "Mock ADB", p, cx, |this, cx| {
+                            this.toggle_mock_adb(cx)
                         })),
                 ),
+        )
+        .child(
+            // Row 3: Quick AI Studio Prompt Starters (compact wrapping chips)
+            div()
+                .w_full()
+                .min_w_0()
+                .p_2p5()
+                .rounded(px(radius::MD))
+                .bg(p.bg_panel)
+                .border_1()
+                .border_color(p.border_subtle)
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .child(icons::icon(icons::SPARKLES, 12.5, p.purple))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .text_color(p.text_primary)
+                                .child("Android Studio AI Prompts"),
+                        ),
+                )
+                .child(div().flex().flex_row().flex_wrap().gap_1p5().children(
+                    quick_prompts.into_iter().map(|(id, title, prompt)| {
+                        div()
+                            .id(id)
+                            .px_2p5()
+                            .py_1()
+                            .rounded(px(radius::SM))
+                            .bg(p.bg_card)
+                            .border_1()
+                            .border_color(p.border)
+                            .hover(move |s| s.bg(p.bg_hover).border_color(p.purple))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_ai_with_prompt(prompt, cx);
+                            }))
+                            .child(icons::icon(icons::SPARKLES, 11.0, p.purple))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_xs()
+                                    .text_color(p.text_primary)
+                                    .child(title),
+                            )
+                    }),
+                )),
         )
 }
 
@@ -891,14 +1137,16 @@ fn render_new_project_wizard(
 
     div()
         .size_full()
-        .p_6()
+        .min_w_0()
+        .min_h_0()
+        .p_4()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap_3()
         .overflow_hidden()
         .child(
             div()
-                .pb_3()
+                .pb_2p5()
                 .border_b_1()
                 .border_color(p.border)
                 .flex()
@@ -913,7 +1161,7 @@ fn render_new_project_wizard(
                         .child(
                             div()
                                 .font_weight(FontWeight::BOLD)
-                                .text_size(px(20.0))
+                                .text_size(px(18.0))
                                 .text_color(p.text_primary)
                                 .child("New Android Project"),
                         )
@@ -931,21 +1179,24 @@ fn render_new_project_wizard(
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .min_h_0()
                 .flex()
                 .flex_row()
-                .gap_5()
+                .gap_3()
                 .overflow_hidden()
                 .child(
                     div()
-                        .w(px(340.0))
-                        .p_3()
+                        .w(px(280.0))
+                        .flex_none()
+                        .p_2p5()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
                         .border_1()
                         .border_color(p.border)
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap_1p5()
                         .child(
                             div()
                                 .px_1()
@@ -959,7 +1210,7 @@ fn render_new_project_wizard(
                             let tid = format!("np-tpl-{tpl:?}");
                             div()
                                 .id(SharedString::from(tid))
-                                .p_2p5()
+                                .p_2()
                                 .rounded(px(radius::SM))
                                 .bg(if active { p.bg_active } else { p.bg_panel })
                                 .border_1()
@@ -970,7 +1221,7 @@ fn render_new_project_wizard(
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap_3()
+                                .gap_2()
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_new_proj_template(tpl, cx);
@@ -979,35 +1230,23 @@ fn render_new_project_wizard(
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .flex_col()
                                         .gap_0p5()
                                         .child(
                                             div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_xs()
-                                                        .text_color(p.text_primary)
-                                                        .child(tpl.label()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .font_family(font::MONO)
-                                                        .text_size(px(9.0))
-                                                        .text_color(p.android)
-                                                        .child(tpl.badge()),
-                                                ),
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_xs()
+                                                .text_color(p.text_primary)
+                                                .child(tpl.label()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.0))
-                                                .text_color(p.text_secondary)
-                                                .child(tpl.description()),
+                                                .font_family(font::MONO)
+                                                .text_size(px(9.5))
+                                                .text_color(p.android)
+                                                .child(tpl.badge()),
                                         ),
                                 )
                         })),
@@ -1015,7 +1254,8 @@ fn render_new_project_wizard(
                 .child(
                     div()
                         .flex_1()
-                        .p_4()
+                        .min_w_0()
+                        .p_3p5()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
                         .border_1()
@@ -1027,7 +1267,19 @@ fn render_new_project_wizard(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap_3()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded(px(radius::SM))
+                                        .bg(p.bg_panel)
+                                        .border_1()
+                                        .border_color(p.border_subtle)
+                                        .text_size(px(11.0))
+                                        .text_color(p.text_secondary)
+                                        .child(app.new_proj_template.description()),
+                                )
                                 .child(
                                     div()
                                         .flex()
@@ -1073,16 +1325,18 @@ fn render_new_project_wizard(
                                                 .flex_row()
                                                 .items_center()
                                                 .gap_2()
-                                                .child(div().flex_1().child(studio_input_box(
-                                                    "np-dir",
-                                                    &app.new_proj_parent_dir,
-                                                    "D:\\Projects",
-                                                    app.active_form_field
-                                                        == Some(FormField::NewProjectParentDir),
-                                                    p,
-                                                    cx,
-                                                    FormField::NewProjectParentDir,
-                                                )))
+                                                .child(div().flex_1().min_w_0().child(
+                                                    studio_input_box(
+                                                        "np-dir",
+                                                        &app.new_proj_parent_dir,
+                                                        "D:\\Projects",
+                                                        app.active_form_field
+                                                            == Some(FormField::NewProjectParentDir),
+                                                        p,
+                                                        cx,
+                                                        FormField::NewProjectParentDir,
+                                                    ),
+                                                ))
                                                 .child(ide_btn(
                                                     "np-browse",
                                                     "Browse...",
@@ -1096,7 +1350,7 @@ fn render_new_project_wizard(
                                     div()
                                         .flex()
                                         .flex_row()
-                                        .gap_4()
+                                        .gap_3()
                                         .child(
                                             div()
                                                 .flex()
@@ -1133,13 +1387,14 @@ fn render_new_project_wizard(
                                         .child(
                                             div()
                                                 .flex_1()
+                                                .min_w_0()
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(field_label("Build configuration", p))
+                                                .child(field_label("Build script", p))
                                                 .child(
                                                     div()
-                                                        .h(px(30.0))
+                                                        .h(px(28.0))
                                                         .px_2p5()
                                                         .rounded(px(radius::SM))
                                                         .bg(p.bg_panel)
@@ -1148,7 +1403,7 @@ fn render_new_project_wizard(
                                                         .flex()
                                                         .items_center()
                                                         .font_family(font::MONO)
-                                                        .text_size(px(11.0))
+                                                        .text_size(px(10.5))
                                                         .text_color(p.text_secondary)
                                                         .child("Kotlin DSL (build.gradle.kts)"),
                                                 ),
@@ -1161,7 +1416,7 @@ fn render_new_project_wizard(
                                         .gap_1()
                                         .child(field_label("Minimum SDK", p))
                                         .child(
-                                            div().flex().flex_row().flex_wrap().gap_1p5().children(
+                                            div().flex().flex_row().flex_wrap().gap_1().children(
                                                 sdk_levels.into_iter().map(|(api, label)| {
                                                     let active = app.new_proj_min_sdk == api;
                                                     let sid = format!("np-sdk-{api}");
@@ -1182,7 +1437,7 @@ fn render_new_project_wizard(
                                                             p.border
                                                         })
                                                         .font_family(font::MONO)
-                                                        .text_size(px(10.5))
+                                                        .text_size(px(10.0))
                                                         .text_color(if active {
                                                             p.text_primary
                                                         } else {
@@ -1202,7 +1457,7 @@ fn render_new_project_wizard(
                         )
                         .child(
                             div()
-                                .pt_3()
+                                .pt_2p5()
                                 .border_t_1()
                                 .border_color(p.border_subtle)
                                 .flex()
@@ -1212,9 +1467,9 @@ fn render_new_project_wizard(
                                 .child(
                                     div()
                                         .font_family(font::MONO)
-                                        .text_size(px(11.0))
+                                        .text_size(px(10.5))
                                         .text_color(p.text_muted)
-                                        .child("Target SDK 35 · Java 17 · AndroidX"),
+                                        .child("Target SDK 35 · Java 17"),
                                 )
                                 .child(
                                     div()
@@ -1245,8 +1500,9 @@ fn render_new_project_wizard(
 fn template_wireframe(tpl: ProjectTemplate, active: bool, p: Palette) -> impl IntoElement {
     let accent = if active { p.android } else { p.text_muted };
     div()
-        .w(px(36.0))
-        .h(px(54.0))
+        .w(px(34.0))
+        .h(px(48.0))
+        .flex_none()
         .p_1()
         .rounded(px(5.0))
         .bg(p.bg_editor)
@@ -1255,14 +1511,14 @@ fn template_wireframe(tpl: ProjectTemplate, active: bool, p: Palette) -> impl In
         .flex()
         .flex_col()
         .justify_between()
-        .child(div().h(px(6.0)).rounded(px(2.0)).bg(accent))
+        .child(div().h(px(5.0)).rounded(px(2.0)).bg(accent))
         .child(match tpl {
             ProjectTemplate::EmptyActivity => div()
                 .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().w(px(16.0)).h(px(4.0)).rounded(px(2.0)).bg(p.accent))
+                .child(div().w(px(14.0)).h(px(4.0)).rounded(px(2.0)).bg(p.accent))
                 .into_any_element(),
             ProjectTemplate::EmptyViewsActivity => div()
                 .flex_1()
@@ -1270,8 +1526,8 @@ fn template_wireframe(tpl: ProjectTemplate, active: bool, p: Palette) -> impl In
                 .flex_col()
                 .justify_center()
                 .gap_1()
-                .child(div().h(px(4.0)).rounded(px(1.0)).bg(p.border))
-                .child(div().w(px(18.0)).h(px(4.0)).rounded(px(1.0)).bg(p.purple))
+                .child(div().h(px(3.5)).rounded(px(1.0)).bg(p.border))
+                .child(div().w(px(16.0)).h(px(3.5)).rounded(px(1.0)).bg(p.purple))
                 .into_any_element(),
             ProjectTemplate::BottomNavigationViews => div()
                 .flex_1()
@@ -1280,7 +1536,7 @@ fn template_wireframe(tpl: ProjectTemplate, active: bool, p: Palette) -> impl In
                 .justify_end()
                 .child(
                     div()
-                        .h(px(7.0))
+                        .h(px(6.0))
                         .rounded(px(2.0))
                         .bg(p.bg_floating)
                         .border_t_1()
@@ -1309,8 +1565,9 @@ fn choice_pill(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .h(px(30.0))
-        .px_3()
+        .h(px(28.0))
+        .px_2p5()
+        .flex_none()
         .rounded(px(radius::SM))
         .bg(if active { p.bg_active } else { p.bg_panel })
         .border_1()
@@ -1337,13 +1594,14 @@ fn render_customize_stage(
     let is_dark = app.theme_mode == ThemeMode::Dark;
     div()
         .size_full()
-        .p_6()
+        .min_w_0()
+        .p_4()
         .flex()
         .flex_col()
-        .gap_5()
+        .gap_3p5()
         .child(
             div()
-                .pb_3()
+                .pb_2p5()
                 .border_b_1()
                 .border_color(p.border)
                 .flex()
@@ -1358,37 +1616,41 @@ fn render_customize_stage(
                         .child(
                             div()
                                 .font_weight(FontWeight::BOLD)
-                                .text_size(px(20.0))
+                                .text_size(px(18.0))
                                 .text_color(p.text_primary)
                                 .child("Customize DroidForge"),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.text_secondary)
-                                .child("Color theme, embedded typography specimen, and workspace density."),
-                        ),
+                        .child(div().text_xs().text_color(p.text_secondary).child(
+                            "Color theme, embedded typography specimen, and workspace density.",
+                        )),
                 )
-                .child(ide_btn("cu-all-set", "All Settings...", p, cx, |this, cx| {
-                    this.navigate(NavSection::Settings, cx);
-                })),
+                .child(ide_btn(
+                    "cu-all-set",
+                    "All Settings...",
+                    p,
+                    cx,
+                    |this, cx| {
+                        this.navigate(NavSection::Settings, cx);
+                    },
+                )),
         )
         .child(
             div()
                 .flex()
                 .flex_row()
-                .gap_4()
+                .gap_3()
                 .child(
                     div()
                         .flex_1()
-                        .p_4()
+                        .min_w_0()
+                        .p_3p5()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
                         .border_1()
                         .border_color(p.border)
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap_2p5()
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -1400,6 +1662,7 @@ fn render_customize_stage(
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .gap_2()
                                 .child(choice_pill(
                                     "cu-theme-dark",
@@ -1428,50 +1691,44 @@ fn render_customize_stage(
                         )
                         .child(
                             div()
-                                .pt_2()
+                                .pt_1()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
+                                .gap_2()
+                                .child(div().text_xs().text_color(p.text_secondary).child(format!(
+                                    "Font {}px • {}",
+                                    app.settings.editor_font_size,
+                                    if app.settings.ui_compact {
+                                        "Compact"
+                                    } else {
+                                        "Comfortable"
+                                    }
+                                )))
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(p.text_secondary)
-                                        .child(format!(
-                                            "Editor Font Size: {}px  •  Density: {}",
-                                            app.settings.editor_font_size,
-                                            if app.settings.ui_compact {
-                                                "Compact"
-                                            } else {
-                                                "Comfortable"
-                                            }
-                                        )),
-                                )
-                                .child(
-                                    div()
+                                        .flex_none()
                                         .flex()
                                         .flex_row()
-                                        .gap_1p5()
+                                        .gap_1()
                                         .child(ide_btn("cu-fdec", "A−", p, cx, |t, cx| {
                                             t.adjust_editor_font_size(-1, cx);
                                         }))
                                         .child(ide_btn("cu-finc", "A+", p, cx, |t, cx| {
                                             t.adjust_editor_font_size(1, cx);
                                         }))
-                                        .child(ide_btn(
-                                            "cu-density",
-                                            "Toggle Density",
-                                            p,
-                                            cx,
-                                            |t, cx| t.toggle_ui_compact(cx),
-                                        )),
+                                        .child(ide_btn("cu-density", "Density", p, cx, |t, cx| {
+                                            t.toggle_ui_compact(cx);
+                                        })),
                                 ),
                         ),
                 )
                 .child(
                     div()
                         .flex_1()
-                        .p_4()
+                        .min_w_0()
+                        .p_3p5()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
                         .border_1()
@@ -1490,19 +1747,19 @@ fn render_customize_stage(
                             div()
                                 .text_xs()
                                 .text_color(p.text_secondary)
-                                .child("UI Font: Manrope (400 / 500 / 600 / 700)  •  Code Font: JetBrains Mono"),
+                                .child("Manrope UI  •  JetBrains Mono Code"),
                         )
                         .child(
                             div()
-                                .p_3()
+                                .p_2p5()
                                 .rounded(px(radius::SM))
                                 .bg(p.bg_editor)
                                 .border_1()
                                 .border_color(p.border_subtle)
                                 .font_family(font::MONO)
-                                .text_size(px(app.settings.editor_font_size as f32))
+                                .text_size(px(11.5))
                                 .text_color(p.text_primary)
-                                .child("override fun onCreate(savedInstanceState: Bundle?) { setContent { ForgeTheme() } }"),
+                                .child("fun MainActivity.onCreate() = setContent { ForgeTheme() }"),
                         ),
                 ),
         )
@@ -1514,49 +1771,44 @@ fn render_learn_stage(
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
     let shortcuts = [
-        (
-            "Ctrl+K",
-            "Search Everywhere (views, actions, project files)",
-        ),
-        ("Ctrl+S", "Save active Kotlin / Java / XML / Gradle file"),
-        ("Ctrl+Z / Ctrl+Y", "Undo and redo in the Code Editor"),
-        (
-            "Ctrl+A / C / X / V",
-            "Select all, copy, cut, and paste in Editor & Forms",
-        ),
+        ("Ctrl+K", "Search Everywhere (views & project files)"),
+        ("Ctrl+S", "Save active source file"),
+        ("Ctrl+Z / Y", "Undo and redo in Code Editor"),
+        ("Ctrl+A/C/V", "Select, copy, and paste"),
     ];
     let starter_prompts = [
         (
             "lp-compose",
             "Jetpack Compose Screen",
-            "Generate a Material 3 Jetpack Compose screen with ViewModel state hoisting, loading/error states, and Preview annotations.",
+            "Generate a Material 3 Jetpack Compose screen with ViewModel state hoisting and @Preview.",
         ),
         (
             "lp-gradle",
             "Fix Gradle & AGP Sync",
-            "Diagnose Gradle Kotlin DSL dependency conflicts, compileSdk mismatches, and suggest minimal build.gradle.kts fixes.",
+            "Diagnose Gradle Kotlin DSL dependency conflicts and suggest minimal build.gradle.kts fixes.",
         ),
         (
             "lp-crash",
             "Analyze Logcat Exception",
-            "Inspect an Android NullPointerException / ANR stacktrace and provide the exact lifecycle-safe Kotlin fix.",
+            "Inspect an Android NullPointerException / ANR stacktrace and provide a Kotlin fix.",
         ),
         (
             "lp-perf",
             "Optimize App Startup",
-            "Audit Android Application.onCreate() and MainActivity rendering for cold-start bottlenecks and strict-mode issues.",
+            "Audit Application.onCreate() and MainActivity rendering for cold-start bottlenecks.",
         ),
     ];
 
     div()
         .size_full()
-        .p_6()
+        .min_w_0()
+        .p_4()
         .flex()
         .flex_col()
-        .gap_5()
+        .gap_3p5()
         .child(
             div()
-                .pb_3()
+                .pb_2p5()
                 .border_b_1()
                 .border_color(p.border)
                 .flex()
@@ -1565,33 +1817,31 @@ fn render_learn_stage(
                 .child(
                     div()
                         .font_weight(FontWeight::BOLD)
-                        .text_size(px(20.0))
+                        .text_size(px(18.0))
                         .text_color(p.text_primary)
                         .child("Shortcuts & Android Studio AI Prompts"),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.text_secondary)
-                        .child("Essential studio keybindings and curated Android engineering prompts ready to launch in AI Studio."),
-                ),
+                .child(div().text_xs().text_color(p.text_secondary).child(
+                    "Essential studio keybindings and curated Android engineering prompts.",
+                )),
         )
         .child(
             div()
                 .flex()
                 .flex_row()
-                .gap_4()
+                .gap_3()
                 .child(
                     div()
                         .flex_1()
-                        .p_4()
+                        .min_w_0()
+                        .p_3p5()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
                         .border_1()
                         .border_color(p.border)
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap_1p5()
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -1608,7 +1858,7 @@ fn render_learn_stage(
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap_3()
+                                .gap_2()
                                 .child(div().text_xs().text_color(p.text_secondary).child(desc))
                                 .child(keycap(keys, p))
                         })),
@@ -1616,14 +1866,15 @@ fn render_learn_stage(
                 .child(
                     div()
                         .flex_1()
-                        .p_4()
+                        .min_w_0()
+                        .p_3p5()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
                         .border_1()
                         .border_color(p.border)
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap_1p5()
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -1634,7 +1885,7 @@ fn render_learn_stage(
                         .children(starter_prompts.into_iter().map(|(id, title, prompt)| {
                             div()
                                 .id(id)
-                                .p_2p5()
+                                .p_2()
                                 .rounded(px(radius::SM))
                                 .bg(p.bg_panel)
                                 .border_1()
@@ -1642,7 +1893,7 @@ fn render_learn_stage(
                                 .hover(move |s| s.bg(p.bg_hover).border_color(p.accent))
                                 .flex()
                                 .flex_col()
-                                .gap_1()
+                                .gap_0p5()
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_ai_with_prompt(prompt, cx);

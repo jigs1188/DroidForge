@@ -1,7 +1,7 @@
-//! Reusable Android Studio UI components and design primitives for DroidForge.
+//! Reusable IntelliJ / Android Studio Islands UI components for DroidForge.
 //!
-//! Zero emojis are used; icons are rendered as crisp geometric badges, monograms,
-//! and monospace keycaps aligned to `Palette` tokens and bundled fonts.
+//! Zero emojis are used; icons are rendered via native GPUI `svg()` primitives,
+//! project monograms, and monospace keycaps aligned to `Palette` tokens.
 
 use std::path::Path;
 
@@ -10,10 +10,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 
+use crate::icons;
 use crate::state::{DroidForgeApp, FormField};
 use crate::theme::{Palette, font, radius};
 
-/// Compact bordered secondary IDE button with smooth hover feedback.
+/// Compact bordered secondary IDE button with hover feedback and non-shrinking width.
 pub fn ide_btn(
     id: impl Into<SharedString>,
     label: impl Into<String>,
@@ -24,8 +25,9 @@ pub fn ide_btn(
     let label = label.into();
     div()
         .id(id.into())
-        .h(px(26.0))
+        .h(px(28.0))
         .px_2p5()
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
@@ -40,6 +42,42 @@ pub fn ide_btn(
         .text_color(p.text_primary)
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(label)
+}
+
+/// Secondary IDE button with a crisp leading SVG icon.
+pub fn ide_icon_btn(
+    id: impl Into<SharedString>,
+    svg_data: &'static [u8],
+    icon_color: Hsla,
+    label: impl Into<String>,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
+) -> impl IntoElement {
+    let label = label.into();
+    div()
+        .id(id.into())
+        .h(px(28.0))
+        .px_2p5()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .rounded(px(radius::SM))
+        .bg(p.bg_card)
+        .border_1()
+        .border_color(p.border)
+        .hover(move |s| s.bg(p.bg_hover).border_color(p.text_muted))
+        .font_family(font::UI)
+        .font_weight(FontWeight::MEDIUM)
+        .text_xs()
+        .text_color(p.text_primary)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(icons::icon(svg_data, 13.0, icon_color))
         .child(label)
 }
 
@@ -58,6 +96,7 @@ pub fn ide_ghost_btn(
         .id(id.into())
         .h(px(24.0))
         .px_2()
+        .flex_none()
         .flex()
         .items_center()
         .rounded(px(radius::SM))
@@ -83,8 +122,9 @@ pub fn ide_accent_btn(
     let label = label.into();
     div()
         .id(id.into())
-        .h(px(26.0))
+        .h(px(28.0))
         .px_3()
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
@@ -100,11 +140,46 @@ pub fn ide_accent_btn(
         .child(label)
 }
 
-/// Crisp geometric DroidForge Android Studio emblem badge.
+/// Accent primary button with a leading SVG icon.
+pub fn ide_accent_icon_btn(
+    id: impl Into<SharedString>,
+    svg_data: &'static [u8],
+    label: impl Into<String>,
+    bg: Hsla,
+    fg: Hsla,
+    cx: &mut Context<DroidForgeApp>,
+    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
+) -> impl IntoElement {
+    let label = label.into();
+    div()
+        .id(id.into())
+        .h(px(28.0))
+        .px_3()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .rounded(px(radius::SM))
+        .bg(bg)
+        .font_family(font::UI)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_xs()
+        .text_color(fg)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(icons::icon(svg_data, 13.0, fg))
+        .child(label)
+}
+
+/// Crisp geometric DroidForge Android Studio emblem badge with embedded SVG visor.
 pub fn droid_forge_mark(size_px: f32, p: Palette) -> impl IntoElement {
+    let icon_size = (size_px * 0.58).round();
     div()
         .w(px(size_px))
         .h(px(size_px))
+        .flex_none()
         .rounded(px(if size_px >= 32.0 {
             radius::MD
         } else {
@@ -114,11 +189,7 @@ pub fn droid_forge_mark(size_px: f32, p: Palette) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .font_family(font::MONO)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.bg_app)
-        .text_size(px(if size_px >= 32.0 { 15.0 } else { 10.5 }))
-        .child("DF")
+        .child(icons::icon(icons::DROID_FORGE_EMBLEM, icon_size, p.bg_app))
 }
 
 /// Deterministic 2-letter Android Studio project monogram avatar.
@@ -150,11 +221,8 @@ pub fn project_monogram(name: &str, size_px: f32, p: Palette) -> impl IntoElemen
     div()
         .w(px(size_px))
         .h(px(size_px))
-        .rounded(px(if size_px >= 30.0 {
-            radius::MD
-        } else {
-            radius::SM
-        }))
+        .flex_none()
+        .rounded(px(if size_px >= 30.0 { radius::MD } else { 4.0 }))
         .bg(p.bg_floating)
         .border_1()
         .border_color(tint)
@@ -163,7 +231,7 @@ pub fn project_monogram(name: &str, size_px: f32, p: Palette) -> impl IntoElemen
         .justify_center()
         .font_family(font::MONO)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(if size_px >= 30.0 { 12.0 } else { 9.5 }))
+        .text_size(px(if size_px >= 30.0 { 11.5 } else { 9.0 }))
         .text_color(tint)
         .child(initials)
 }
@@ -173,6 +241,7 @@ pub fn keycap(label: &'static str, p: Palette) -> impl IntoElement {
     div()
         .px_1p5()
         .py_0p5()
+        .flex_none()
         .rounded(px(4.0))
         .bg(p.bg_floating)
         .border_1()
@@ -183,11 +252,12 @@ pub fn keycap(label: &'static str, p: Palette) -> impl IntoElement {
         .child(label)
 }
 
-/// Uniform 18x18 rounded square icon badge for navigation, file types, and providers.
+/// Uniform rounded square icon badge for providers and section headers.
 pub fn icon_chip(code: &'static str, color: Hsla, p: Palette) -> impl IntoElement {
     div()
-        .w(px(20.0))
-        .h(px(20.0))
+        .w(px(22.0))
+        .h(px(22.0))
+        .flex_none()
         .rounded(px(radius::SM))
         .bg(p.bg_floating)
         .border_1()
@@ -207,6 +277,7 @@ pub fn status_badge(label: impl Into<String>, color: Hsla, p: Palette) -> impl I
     div()
         .px_2()
         .py_0p5()
+        .flex_none()
         .rounded_full()
         .bg(p.bg_floating)
         .border_1()
@@ -222,7 +293,7 @@ pub fn status_badge(label: impl Into<String>, color: Hsla, p: Palette) -> impl I
         .child(label.into())
 }
 
-/// Interactive text input box wired to `DroidForgeApp::focus_form_field`.
+/// Interactive text input box wired to `DroidForgeApp::focus_form_field` with overflow safety.
 pub fn studio_input_box(
     id: &'static str,
     value: &str,
@@ -243,6 +314,8 @@ pub fn studio_input_box(
 
     div()
         .id(id)
+        .w_full()
+        .min_w_0()
         .h(px(32.0))
         .px_2p5()
         .rounded(px(radius::SM))
@@ -252,6 +325,7 @@ pub fn studio_input_box(
         .hover(move |s| s.border_color(if focused { p.accent } else { p.text_muted }))
         .flex()
         .items_center()
+        .overflow_hidden()
         .font_family(font::UI)
         .text_xs()
         .text_color(if is_empty {
@@ -280,12 +354,15 @@ pub fn kv_row(
         .flex_row()
         .items_center()
         .justify_between()
+        .gap_2()
         .border_b_1()
         .border_color(p.border_subtle)
         .text_xs()
-        .child(div().text_color(p.text_secondary).child(label))
+        .child(div().flex_none().text_color(p.text_secondary).child(label))
         .child(
             div()
+                .min_w_0()
+                .overflow_hidden()
                 .font_family(font::MONO)
                 .text_size(px(11.0))
                 .text_color(value_color)
@@ -313,7 +390,7 @@ pub struct EmptyStateAction {
 
 /// Purposeful IDE empty state card with icon badge, heading, description, and action button.
 pub fn empty_state_panel(
-    badge: &'static str,
+    _badge: &'static str,
     badge_color: Hsla,
     title: &'static str,
     description: &'static str,
@@ -329,7 +406,7 @@ pub fn empty_state_panel(
         .p_6()
         .child(
             div()
-                .w(px(460.0))
+                .w(px(440.0))
                 .p_6()
                 .rounded(px(radius::CARD))
                 .bg(p.bg_panel)
@@ -341,8 +418,8 @@ pub fn empty_state_panel(
                 .gap_3()
                 .child(
                     div()
-                        .w(px(44.0))
-                        .h(px(44.0))
+                        .w(px(46.0))
+                        .h(px(46.0))
                         .rounded(px(radius::MD))
                         .bg(p.bg_floating)
                         .border_1()
@@ -350,11 +427,7 @@ pub fn empty_state_panel(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .font_family(font::MONO)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_sm()
-                        .text_color(badge_color)
-                        .child(badge),
+                        .child(icons::icon(icons::DROID_FORGE_EMBLEM, 24.0, badge_color)),
                 )
                 .child(
                     div()

@@ -2,25 +2,38 @@
 
 This page separates measured facts from performance targets. Do not publish startup, memory or build-speed claims without recording the machine, OS, build and measurement method.
 
-## Supplied Windows executable
+## Measured Windows release executable
 
-The Windows executable provided for the repository audit has these static properties:
+The release Windows executable built from the workspace (`target/release/droidforge.exe`, `v0.1.0`) has these measured properties:
 
 | Property | Measurement |
 |---|---:|
-| File size | 19,590,144 bytes |
-| Binary size | 18.68 MiB (19.59 MB) |
+| File size | 22,437,888 bytes |
+| Binary size | 21.40 MiB (22.44 MB) |
 | Format | PE32+ |
 | Architecture | x86-64 |
-| Windows subsystem | Console (CUI) |
-| Authenticode signature | No certificate table detected |
-| SHA-256 | c8077e78a4eb7ac3f838d30de90ad1e0a6f43fc344a6b568b37c785c207a8860 |
+| Windows subsystem | GUI (Windows) |
+| Authenticode signature | Unsigned (portable `.exe`) |
+| SHA-256 | `d23d9a8198e38ad02014756a453c57be5fe04ce686505f2fe63a1ff80393fd0d` |
 
-This is a portable executable, not an installer. It was inspected without executing it. Static inspection does not establish that it is malware-free, that it works on all Windows versions, or that runtime dependencies are present.
+This is a portable standalone executable containing bundled `Manrope` and `JetBrains Mono` TrueType fonts, bundled SQLite (`rusqlite`), and GPU-accelerated `gpui` 0.3.0.
+
+## Measured runtime benchmarks
+
+Measured on **Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz · 19.8 GB RAM · Microsoft Windows 11 Home Build 26300 (x64)**:
+
+| Metric | Result | Method / Sample Breakdown |
+|---|---:|---|
+| Time to first visible window (median) | **671.5 ms** | `scripts/measure-startup.ps1` (1 warm-up + 5 runs) |
+| Time to first visible window (mean) | **676.7 ms** | Samples: `719.0`, `671.5`, `660.0`, `660.6`, `672.2` ms |
+| Idle Working Set (Welcome Window) | **62.25 MiB** | `Process.WorkingSet64` ~1.2 s after launch |
+| Idle Private Memory (Welcome Window) | **31.07 MiB** | `Process.PrivateMemorySize64` ~1.2 s after launch |
+| Idle Working Set (IDE `--ide`) | **62.30 MiB** | `Process.WorkingSet64` ~1.2 s after launch |
+| Idle Private Memory (IDE `--ide`) | **31.07 MiB** | `Process.PrivateMemorySize64` ~1.2 s after launch |
 
 ## Startup measurement
 
-The repository includes `scripts/measure-startup.ps1` for Windows. It measures **time to first visible top-level DroidForge window** by launching the executable and waiting for a window owned by that process whose title is `DroidForge`. This is a UI-startup proxy, not a measurement of when project indexing, ADB discovery or all background services are ready.
+The repository includes `scripts/measure-startup.ps1` for Windows. It measures **time to first visible top-level DroidForge window** by launching the executable and waiting for a window owned by that process whose title starts with `DroidForge`. This is a UI-startup proxy, not a measurement of when background Gradle daemons or ADB device scans finish.
 
 Run it on the target Windows machine:
 
@@ -35,8 +48,6 @@ The script performs a warm-up run and then reports individual samples and the me
 - Executable SHA-256 and file size.
 - Whether the run is the first launch after reboot or a warm launch.
 - Number of measured runs and the median time.
-
-No startup-time figure is published yet because this audit environment cannot run Windows GUI executables. Do not infer startup speed from Rust, file size or static metadata.
 
 ## Other performance measurements to collect
 

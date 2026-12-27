@@ -1,15 +1,13 @@
-//! Android Studio New UI / Islands desktop IDE shell.
+//! IntelliJ IDEA / Android Studio New UI "Islands" desktop IDE shell.
 //!
 //! Two cohesive modes:
-//! 1. Welcome / Landing Mode (`NavSection::Overview`): full-bleed Android Studio Welcome Window
-//!    with left Studio rail, searchable recent projects, and New Project Wizard.
+//! 1. Welcome / Landing Mode (`NavSection::Overview`): clean IntelliJ Welcome Window
+//!    with a slim top utility bar, left Studio rail, and quick-start/recent stage.
 //! 2. Full IDE Workspace Mode:
-//!    - Menu Bar & Main Studio Toolbar (Project Monogram, Build Target, Device, Android Emerald Run)
-//!    - Iconic Left Tool-Window Stripe (42px vertical rail) + collapsible Project Explorer
-//!    - Full-bleed Center Workspace / Code Editor
-//!    - Right Contextual Tool Window (Gradle, Device, AI)
-//!    - Bottom Tool-Window Dock (Build, Logcat, Terminal, Problems, Event Log) in JetBrains Mono
-//!    - Interactive Search Everywhere overlay (Ctrl+K)
+//!    - Unified JetBrains New UI Toolbar (Project Pill, Grouped Run Widget, Search Ctrl+K)
+//!    - Left & Right Tool-Window Stripes with crisp SVG icons
+//!    - Rounded 10px Floating Islands (`Project Explorer`, `Editor`, `Bottom Dock`, `Right Tool`)
+//!    - Bottom Status Bar & Interactive Search Everywhere overlay
 
 use droidforge_domain::{DeviceState, NavSection, OutputSeverity, ThemeMode};
 use gpui::{
@@ -18,9 +16,10 @@ use gpui::{
 };
 
 use crate::components::{
-    droid_forge_mark, empty_hint, file_type_badge, ide_accent_btn, ide_btn, keycap, kv_row,
-    project_monogram, studio_input_box,
+    droid_forge_mark, empty_hint, file_type_badge, keycap, kv_row, project_monogram,
+    studio_input_box,
 };
+use crate::icons;
 use crate::state::{BottomTab, DroidForgeApp, FormField, RightTab};
 use crate::theme::{Palette, font, radius};
 use crate::views::{
@@ -36,6 +35,8 @@ impl Render for DroidForgeApp {
         div()
             .relative()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .flex()
             .flex_col()
             .bg(p.bg_app)
@@ -45,19 +46,29 @@ impl Render for DroidForgeApp {
             .on_key_down(cx.listener(|this, event, _window, cx| {
                 this.handle_form_key_down(event, cx);
             }))
-            .child(render_menu_bar(self, p, cx))
-            .when(!is_welcome, |this| this.child(render_toolbar(self, p, cx)))
+            .child(if is_welcome {
+                render_welcome_topbar(self, p, cx).into_any_element()
+            } else {
+                render_ide_header(self, p, cx).into_any_element()
+            })
             .child(if is_welcome {
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .min_h_0()
                     .overflow_hidden()
                     .child(overview::render(self, p, cx))
                     .into_any_element()
             } else {
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .px_1p5()
+                    .py_1p5()
                     .flex()
                     .flex_row()
+                    .gap_1p5()
                     .overflow_hidden()
                     .child(render_left_tool_stripe(self, p, cx))
                     .when(self.show_left_explorer, |this| {
@@ -66,13 +77,21 @@ impl Render for DroidForgeApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .min_h_0()
                             .flex()
                             .flex_col()
+                            .gap_1p5()
                             .overflow_hidden()
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .rounded(px(radius::CARD))
                                     .bg(p.bg_editor)
+                                    .border_1()
+                                    .border_color(p.border)
                                     .overflow_hidden()
                                     .child(render_workspace(self, p, cx)),
                             )
@@ -83,6 +102,7 @@ impl Render for DroidForgeApp {
                     .when(self.show_right_panel, |this| {
                         this.child(render_right_panel(self, p, cx))
                     })
+                    .child(render_right_tool_stripe(self, p, cx))
                     .into_any_element()
             })
             .child(render_statusbar(self, p))
@@ -92,46 +112,33 @@ impl Render for DroidForgeApp {
     }
 }
 
-fn menu_item(
-    id: &'static str,
-    label: &'static str,
-    p: Palette,
-    cx: &mut Context<DroidForgeApp>,
-    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .h(px(24.0))
-        .px_2()
-        .flex()
-        .items_center()
-        .rounded(px(4.0))
-        .hover(move |s| s.bg(p.bg_hover).text_color(p.text_primary))
-        .text_xs()
-        .text_color(p.text_secondary)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-        .child(label)
-}
-
-fn render_menu_bar(
+fn render_welcome_topbar(
     app: &DroidForgeApp,
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
+    let theme_icon = match app.theme_mode {
+        ThemeMode::Dark => icons::SUN,
+        ThemeMode::Light => icons::MOON,
+    };
     let theme_label = match app.theme_mode {
         ThemeMode::Dark => "Daylight",
         ThemeMode::Light => "Obsidian",
     };
 
     div()
-        .h(px(28.0))
-        .px_2p5()
+        .h(px(34.0))
+        .w_full()
+        .min_w_0()
+        .px_3()
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .bg(p.bg_card)
+        .gap_2()
+        .overflow_hidden()
+        .bg(p.bg_toolbar)
         .border_b_1()
         .border_color(p.border)
         .child(
@@ -139,61 +146,22 @@ fn render_menu_bar(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_0p5()
+                .gap_2()
+                .child(droid_forge_mark(18.0, p))
                 .child(
                     div()
-                        .id("mn-home-brand")
-                        .pr_2p5()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1p5()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.navigate(NavSection::Overview, cx);
-                        }))
-                        .child(droid_forge_mark(18.0, p))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_xs()
-                                .text_color(p.text_primary)
-                                .child("DroidForge"),
-                        ),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child("DroidForge"),
                 )
-                .child(menu_item("mn-file", "File", p, cx, |t, cx| {
-                    t.open_project_dialog(cx);
-                }))
-                .child(menu_item("mn-new", "New Project", p, cx, |t, cx| {
-                    t.open_new_project_wizard(cx);
-                }))
-                .child(menu_item("mn-edit", "Edit", p, cx, |t, cx| {
-                    t.navigate(NavSection::Inspector, cx);
-                }))
-                .child(menu_item("mn-view", "View", p, cx, |t, cx| {
-                    t.toggle_left_explorer(cx);
-                }))
-                .child(menu_item("mn-nav", "Navigate", p, cx, |t, cx| {
-                    t.toggle_command_palette(cx);
-                }))
-                .child(menu_item("mn-code", "Code", p, cx, |t, cx| {
-                    t.save_active_tab(cx);
-                }))
-                .child(menu_item("mn-build", "Build", p, cx, |t, cx| {
-                    t.navigate(NavSection::BuildManager, cx);
-                }))
-                .child(menu_item("mn-run", "Run", p, cx, |t, cx| {
-                    t.build_and_deploy(cx);
-                }))
-                .child(menu_item("mn-tools", "Tools", p, cx, |t, cx| {
-                    t.navigate(NavSection::Devices, cx);
-                }))
-                .child(menu_item("mn-win", "Window", p, cx, |t, cx| {
-                    t.toggle_right_panel(cx);
-                }))
-                .child(menu_item("mn-help", "Setup", p, cx, |t, cx| {
-                    t.toggle_setup_view(cx);
-                })),
+                .child(
+                    div()
+                        .font_family(font::MONO)
+                        .text_size(px(10.0))
+                        .text_color(p.text_muted)
+                        .child("Android Studio · Rust"),
+                ),
         )
         .child(
             div()
@@ -203,10 +171,10 @@ fn render_menu_bar(
                 .gap_1p5()
                 .child(
                     div()
-                        .id("mn-search-pill")
-                        .h(px(20.0))
+                        .id("wtb-search")
+                        .h(px(24.0))
                         .px_2()
-                        .rounded(px(4.0))
+                        .rounded(px(radius::SM))
                         .bg(p.bg_floating)
                         .border_1()
                         .border_color(p.border_subtle)
@@ -217,23 +185,42 @@ fn render_menu_bar(
                         .gap_1p5()
                         .cursor_pointer()
                         .on_click(cx.listener(|t, _, _, cx| t.toggle_command_palette(cx)))
+                        .child(icons::icon(icons::SEARCH, 12.0, p.text_muted))
                         .child(
                             div()
-                                .text_size(px(10.5))
-                                .text_color(p.text_muted)
+                                .text_size(px(11.0))
+                                .text_color(p.text_secondary)
                                 .child("Search Everywhere"),
                         )
                         .child(keycap("Ctrl+K", p)),
                 )
-                .child(menu_item("mn-theme", theme_label, p, cx, |t, cx| {
-                    t.toggle_theme(cx);
-                })),
+                .child(header_icon_pill(
+                    "wtb-theme",
+                    theme_icon,
+                    theme_label,
+                    p.text_secondary,
+                    p,
+                    cx,
+                    |t, cx| t.toggle_theme(cx),
+                ))
+                .child(header_icon_pill(
+                    "wtb-settings",
+                    icons::SETTINGS,
+                    "Settings",
+                    p.text_secondary,
+                    p,
+                    cx,
+                    |t, cx| t.navigate(NavSection::Settings, cx),
+                )),
         )
 }
 
-fn flat_tb_item(
+#[allow(clippy::too_many_arguments)]
+fn header_icon_pill(
     id: &'static str,
+    svg_data: &'static [u8],
     label: impl Into<String>,
+    icon_color: gpui::Hsla,
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
     on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
@@ -242,23 +229,27 @@ fn flat_tb_item(
     div()
         .id(id)
         .h(px(26.0))
-        .px_2p5()
-        .flex()
-        .items_center()
+        .px_2()
+        .flex_none()
         .rounded(px(radius::SM))
         .bg(p.bg_floating)
         .border_1()
         .border_color(p.border_subtle)
         .hover(move |s| s.bg(p.bg_hover).border_color(p.border))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
         .font_weight(FontWeight::MEDIUM)
         .text_xs()
         .text_color(p.text_primary)
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(icons::icon(svg_data, 13.0, icon_color))
         .child(label)
 }
 
-fn render_toolbar(
+fn render_ide_header(
     app: &DroidForgeApp,
     p: Palette,
     cx: &mut Context<DroidForgeApp>,
@@ -275,28 +266,54 @@ fn render_toolbar(
         .or_else(|| app.devices.first().map(|d| d.display_name()))
         .unwrap_or_else(|| "No Device".to_string());
     let target_label = app.selected_build_target.label();
+    let theme_icon = match app.theme_mode {
+        ThemeMode::Dark => icons::SUN,
+        ThemeMode::Light => icons::MOON,
+    };
 
     div()
-        .h(px(40.0))
-        .px_3()
+        .h(px(42.0))
+        .w_full()
+        .min_w_0()
+        .px_2p5()
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
+        .gap_2()
+        .overflow_hidden()
         .bg(p.bg_toolbar)
         .border_b_1()
         .border_color(p.border)
         .child(
+            // Left: Brand Home + Project Switcher Pill
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_1p5()
+                .gap_2()
+                .child(
+                    div()
+                        .id("hdr-home")
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded(px(radius::SM))
+                        .hover(move |s| s.bg(p.bg_hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(NavSection::Overview, cx);
+                        }))
+                        .child(droid_forge_mark(22.0, p)),
+                )
                 .child(
                     div()
                         .id("tb-proj")
-                        .h(px(26.0))
-                        .px_2()
+                        .h(px(28.0))
+                        .px_2p5()
                         .rounded(px(radius::SM))
                         .bg(p.bg_floating)
                         .border_1()
@@ -318,77 +335,176 @@ fn render_toolbar(
                                 .text_color(p.text_primary)
                                 .child(project_label),
                         ),
-                )
-                .child(div().text_xs().text_color(p.border).child("/"))
-                .child(flat_tb_item(
-                    "tb-target",
-                    target_label,
-                    p,
-                    cx,
-                    |this, cx| {
-                        this.cycle_build_target(cx);
-                    },
-                ))
-                .child(div().text_xs().text_color(p.border).child("/"))
-                .child(flat_tb_item(
-                    "tb-device",
-                    device_label,
-                    p,
-                    cx,
-                    |this, cx| {
-                        this.navigate(NavSection::Devices, cx);
-                    },
-                ))
-                .child(ide_accent_btn(
-                    "tb-run",
-                    if app.is_building {
-                        "Building..."
-                    } else {
-                        "Run ▶"
-                    },
-                    p.android,
-                    p.bg_app,
-                    cx,
-                    |this, cx| this.build_and_deploy(cx),
-                ))
-                .child(flat_tb_item("tb-build", "Build", p, cx, |this, cx| {
-                    this.start_build(cx);
-                }))
-                .child(flat_tb_item("tb-mirror", "Mirror", p, cx, |this, cx| {
-                    this.navigate(NavSection::LiveStudio, cx);
-                })),
+                ),
         )
         .child(
+            // Center: Unified JetBrains / Android Studio Run Widget Pill
+            div()
+                .h(px(30.0))
+                .px_1p5()
+                .rounded(px(radius::MD))
+                .bg(p.bg_panel)
+                .border_1()
+                .border_color(p.border)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .id("tb-target")
+                        .h(px(24.0))
+                        .px_2()
+                        .rounded(px(4.0))
+                        .hover(move |s| s.bg(p.bg_hover))
+                        .flex()
+                        .items_center()
+                        .font_family(font::MONO)
+                        .text_size(px(11.0))
+                        .text_color(p.text_primary)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.cycle_build_target(cx)))
+                        .child(target_label),
+                )
+                .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
+                .child(
+                    div()
+                        .id("tb-device")
+                        .h(px(24.0))
+                        .px_2()
+                        .rounded(px(4.0))
+                        .hover(move |s| s.bg(p.bg_hover))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(NavSection::Devices, cx);
+                        }))
+                        .child(icons::icon(icons::SMARTPHONE, 12.5, p.android))
+                        .child(device_label),
+                )
+                .child(
+                    div()
+                        .id("tb-run")
+                        .h(px(24.0))
+                        .px_2p5()
+                        .rounded(px(4.0))
+                        .bg(p.android)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_xs()
+                        .text_color(p.bg_app)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.build_and_deploy(cx)))
+                        .child(icons::icon(icons::PLAY, 11.0, p.bg_app))
+                        .child(if app.is_building { "Running" } else { "Run" }),
+                )
+                .child(
+                    div()
+                        .id("tb-build")
+                        .w(px(26.0))
+                        .h(px(24.0))
+                        .rounded(px(4.0))
+                        .hover(move |s| s.bg(p.bg_hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.start_build(cx)))
+                        .child(icons::icon(icons::HAMMER, 13.5, p.warning)),
+                )
+                .child(
+                    div()
+                        .id("tb-mirror")
+                        .w(px(26.0))
+                        .h(px(24.0))
+                        .rounded(px(4.0))
+                        .hover(move |s| s.bg(p.bg_hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(NavSection::LiveStudio, cx);
+                        }))
+                        .child(icons::icon(icons::CAST, 13.5, p.cyan)),
+                ),
+        )
+        .child(
+            // Right: Search Everywhere + AI Studio + Setup + Settings + Theme
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_1p5()
-                .child(flat_tb_item("tb-welcome", "Welcome", p, cx, |this, cx| {
-                    this.navigate(NavSection::Overview, cx);
-                }))
-                .child(flat_tb_item("tb-ai", "AI Studio", p, cx, |this, cx| {
-                    this.navigate(NavSection::AiAssistant, cx);
-                }))
-                .child(flat_tb_item("tb-sdk", "SDK", p, cx, |this, cx| {
-                    this.navigate(NavSection::SdkManager, cx);
-                }))
-                .child(flat_tb_item(
-                    "tb-settings",
-                    "Settings",
+                .child(
+                    div()
+                        .id("tb-search")
+                        .h(px(26.0))
+                        .px_2()
+                        .rounded(px(radius::SM))
+                        .bg(p.bg_floating)
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .hover(move |s| s.border_color(p.accent))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_command_palette(cx)))
+                        .child(icons::icon(icons::SEARCH, 12.5, p.text_muted))
+                        .child(keycap("Ctrl+K", p)),
+                )
+                .child(header_icon_pill(
+                    "tb-ai",
+                    icons::SPARKLES,
+                    "AI",
+                    p.purple,
                     p,
                     cx,
-                    |this, cx| {
-                        this.navigate(NavSection::Settings, cx);
-                    },
-                )),
+                    |this, cx| this.navigate(NavSection::AiAssistant, cx),
+                ))
+                .child(header_icon_pill(
+                    "tb-setup",
+                    icons::CHECK_SHIELD,
+                    "Setup",
+                    p.android,
+                    p,
+                    cx,
+                    |this, cx| this.toggle_setup_view(cx),
+                ))
+                .child(
+                    div()
+                        .id("tb-theme")
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded(px(radius::SM))
+                        .bg(p.bg_floating)
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .hover(move |s| s.bg(p.bg_hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx)))
+                        .child(icons::icon(theme_icon, 13.5, p.text_secondary)),
+                ),
         )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stripe_btn(
+fn stripe_icon_btn(
     id: &'static str,
-    code: &'static str,
+    svg_data: &'static [u8],
     active: bool,
     tint: gpui::Hsla,
     p: Palette,
@@ -397,8 +513,8 @@ fn stripe_btn(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .w(px(30.0))
-        .h(px(30.0))
+        .w(px(32.0))
+        .h(px(32.0))
         .rounded(px(radius::SM))
         .bg(if active { p.bg_active } else { p.bg_sidebar })
         .border_1()
@@ -407,13 +523,13 @@ fn stripe_btn(
         .flex()
         .items_center()
         .justify_center()
-        .font_family(font::MONO)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(10.0))
-        .text_color(if active { tint } else { p.text_secondary })
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-        .child(code)
+        .child(icons::icon(
+            svg_data,
+            16.0,
+            if active { tint } else { p.text_secondary },
+        ))
 }
 
 fn render_left_tool_stripe(
@@ -423,9 +539,11 @@ fn render_left_tool_stripe(
 ) -> impl IntoElement {
     div()
         .w(px(42.0))
+        .flex_none()
         .py_2()
+        .rounded(px(radius::CARD))
         .bg(p.bg_sidebar)
-        .border_r_1()
+        .border_1()
         .border_color(p.border)
         .flex()
         .flex_col()
@@ -436,64 +554,55 @@ fn render_left_tool_stripe(
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_1p5()
-                .child(stripe_btn(
+                .gap_1()
+                .child(stripe_icon_btn(
                     "st-explorer",
-                    "EX",
+                    icons::FOLDER,
                     app.show_left_explorer,
                     p.accent,
                     p,
                     cx,
                     |this, cx| this.toggle_left_explorer(cx),
                 ))
-                .child(stripe_btn(
+                .child(stripe_icon_btn(
                     "st-editor",
-                    "ED",
+                    icons::CODE,
                     app.active_section == NavSection::Inspector && !app.show_setup,
                     p.accent,
                     p,
                     cx,
                     |this, cx| this.navigate(NavSection::Inspector, cx),
                 ))
-                .child(stripe_btn(
-                    "st-projects",
-                    "PR",
-                    app.active_section == NavSection::Projects,
-                    p.android,
-                    p,
-                    cx,
-                    |this, cx| this.navigate(NavSection::Projects, cx),
-                ))
-                .child(stripe_btn(
+                .child(stripe_icon_btn(
                     "st-devices",
-                    "DV",
+                    icons::SMARTPHONE,
                     app.active_section == NavSection::Devices,
                     p.android,
                     p,
                     cx,
                     |this, cx| this.navigate(NavSection::Devices, cx),
                 ))
-                .child(stripe_btn(
+                .child(stripe_icon_btn(
                     "st-build",
-                    "BL",
+                    icons::HAMMER,
                     app.active_section == NavSection::BuildManager,
                     p.warning,
                     p,
                     cx,
                     |this, cx| this.navigate(NavSection::BuildManager, cx),
                 ))
-                .child(stripe_btn(
+                .child(stripe_icon_btn(
                     "st-logcat",
-                    "LC",
+                    icons::LOGCAT,
                     app.active_section == NavSection::Logcat,
                     p.cyan,
                     p,
                     cx,
                     |this, cx| this.navigate(NavSection::Logcat, cx),
                 ))
-                .child(stripe_btn(
+                .child(stripe_icon_btn(
                     "st-mirror",
-                    "LS",
+                    icons::CAST,
                     app.active_section == NavSection::LiveStudio,
                     p.cyan,
                     p,
@@ -506,42 +615,126 @@ fn render_left_tool_stripe(
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_1p5()
-                .child(stripe_btn(
+                .gap_1()
+                .child(stripe_icon_btn(
                     "st-sdk",
-                    "SD",
+                    icons::LAYERS,
                     app.active_section == NavSection::SdkManager,
                     p.android,
                     p,
                     cx,
                     |this, cx| this.navigate(NavSection::SdkManager, cx),
                 ))
-                .child(stripe_btn(
-                    "st-ai",
-                    "AI",
-                    app.active_section == NavSection::AiAssistant,
-                    p.purple,
-                    p,
-                    cx,
-                    |this, cx| this.navigate(NavSection::AiAssistant, cx),
-                ))
-                .child(stripe_btn(
+                .child(stripe_icon_btn(
                     "st-welcome",
-                    "HM",
+                    icons::HOME,
                     false,
                     p.android,
                     p,
                     cx,
                     |this, cx| this.navigate(NavSection::Overview, cx),
                 ))
-                .child(stripe_btn(
+                .child(stripe_icon_btn(
                     "st-settings",
-                    "ST",
+                    icons::SETTINGS,
                     app.active_section == NavSection::Settings,
                     p.text_primary,
                     p,
                     cx,
                     |this, cx| this.navigate(NavSection::Settings, cx),
+                )),
+        )
+}
+
+fn render_right_tool_stripe(
+    app: &DroidForgeApp,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+) -> impl IntoElement {
+    div()
+        .w(px(42.0))
+        .flex_none()
+        .py_2()
+        .rounded(px(radius::CARD))
+        .bg(p.bg_sidebar)
+        .border_1()
+        .border_color(p.border)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .child(stripe_icon_btn(
+                    "rt-st-gradle",
+                    icons::GRADLE_ELEPHANT,
+                    app.show_right_panel && app.right_tab == RightTab::Gradle,
+                    p.android,
+                    p,
+                    cx,
+                    |this, cx| {
+                        if this.show_right_panel && this.right_tab == RightTab::Gradle {
+                            this.toggle_right_panel(cx);
+                        } else {
+                            this.set_right_tab(RightTab::Gradle, cx);
+                        }
+                    },
+                ))
+                .child(stripe_icon_btn(
+                    "rt-st-device",
+                    icons::SMARTPHONE,
+                    app.show_right_panel && app.right_tab == RightTab::Device,
+                    p.accent,
+                    p,
+                    cx,
+                    |this, cx| {
+                        if this.show_right_panel && this.right_tab == RightTab::Device {
+                            this.toggle_right_panel(cx);
+                        } else {
+                            this.set_right_tab(RightTab::Device, cx);
+                        }
+                    },
+                ))
+                .child(stripe_icon_btn(
+                    "rt-st-ai",
+                    icons::SPARKLES,
+                    app.show_right_panel && app.right_tab == RightTab::Ai,
+                    p.purple,
+                    p,
+                    cx,
+                    |this, cx| {
+                        if this.show_right_panel && this.right_tab == RightTab::Ai {
+                            this.toggle_right_panel(cx);
+                        } else {
+                            this.set_right_tab(RightTab::Ai, cx);
+                        }
+                    },
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .child(stripe_icon_btn(
+                    "rt-st-term",
+                    icons::TERMINAL,
+                    app.show_output_panel && app.bottom_tab == BottomTab::Terminal,
+                    p.android,
+                    p,
+                    cx,
+                    |this, cx| {
+                        if this.show_output_panel && this.bottom_tab == BottomTab::Terminal {
+                            this.toggle_output_panel(cx);
+                        } else {
+                            this.set_bottom_tab(BottomTab::Terminal, cx);
+                        }
+                    },
                 )),
         )
 }
@@ -559,19 +752,25 @@ fn render_project_explorer(
 
     div()
         .w(px(app.sidebar_width))
+        .flex_none()
+        .min_h_0()
+        .rounded(px(radius::CARD))
+        .bg(p.bg_sidebar)
+        .border_1()
+        .border_color(p.border)
         .flex()
         .flex_col()
-        .bg(p.bg_sidebar)
-        .border_r_1()
-        .border_color(p.border)
+        .overflow_hidden()
         .child(
             div()
-                .h(px(30.0))
-                .px_2p5()
+                .h(px(32.0))
+                .px_3()
+                .flex_none()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .bg(p.bg_panel)
                 .border_b_1()
                 .border_color(p.border)
                 .child(
@@ -623,6 +822,7 @@ fn render_project_explorer(
         .child(
             div()
                 .flex_1()
+                .min_h_0()
                 .p_1p5()
                 .flex()
                 .flex_col()
@@ -631,7 +831,7 @@ fn render_project_explorer(
                 .children(if app.project_files.is_empty() {
                     vec![
                         empty_hint(
-                            "No project loaded. Open an Android Gradle project or create one from Welcome.",
+                            "No project loaded. Open a Gradle directory or create one from Welcome.",
                             p,
                         )
                         .into_any_element(),
@@ -657,7 +857,7 @@ fn render_project_explorer(
                                 .unwrap_or(false);
                             div()
                                 .id(SharedString::from(format!("sb-file-{i}")))
-                                .px_1p5()
+                                .px_2()
                                 .py_1()
                                 .rounded(px(4.0))
                                 .flex()
@@ -675,6 +875,7 @@ fn render_project_explorer(
                                 }))
                                 .child(
                                     div()
+                                        .flex_none()
                                         .font_family(font::MONO)
                                         .text_size(px(10.0))
                                         .text_color(badge_color)
@@ -682,6 +883,8 @@ fn render_project_explorer(
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .overflow_hidden()
                                         .font_family(font::MONO)
                                         .text_size(px(11.0))
                                         .text_color(if is_open {
@@ -713,7 +916,7 @@ fn right_tab_btn(
         .flex()
         .items_center()
         .border_b_1()
-        .border_color(if active { p.accent } else { p.bg_card })
+        .border_color(if active { p.accent } else { p.bg_panel })
         .font_weight(if active {
             FontWeight::SEMIBOLD
         } else {
@@ -739,21 +942,26 @@ fn render_right_panel(
         .count();
 
     div()
-        .w(px(264.0))
+        .w(px(252.0))
+        .flex_none()
+        .min_h_0()
+        .rounded(px(radius::CARD))
+        .bg(p.bg_sidebar)
+        .border_1()
+        .border_color(p.border)
         .flex()
         .flex_col()
-        .bg(p.bg_sidebar)
-        .border_l_1()
-        .border_color(p.border)
+        .overflow_hidden()
         .child(
             div()
-                .h(px(30.0))
-                .px_1p5()
+                .h(px(32.0))
+                .px_2()
+                .flex_none()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .bg(p.bg_card)
+                .bg(p.bg_panel)
                 .border_b_1()
                 .border_color(p.border)
                 .child(
@@ -801,7 +1009,8 @@ fn render_right_panel(
         .child(
             div()
                 .flex_1()
-                .p_2p5()
+                .min_h_0()
+                .p_3()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -812,15 +1021,27 @@ fn render_right_panel(
                             .flex()
                             .flex_row()
                             .gap_1()
-                            .child(ide_btn("rp-build", "Build", p, cx, |t, cx| {
-                                t.start_build(cx)
-                            }))
-                            .child(ide_btn("rp-clean", "Clean", p, cx, |t, cx| {
-                                t.clean_project(cx)
-                            }))
-                            .child(ide_btn("rp-test", "Test", p, cx, |t, cx| {
-                                t.run_unit_tests(cx)
-                            }))
+                            .child(crate::components::ide_btn(
+                                "rp-build",
+                                "Build",
+                                p,
+                                cx,
+                                |t, cx| t.start_build(cx),
+                            ))
+                            .child(crate::components::ide_btn(
+                                "rp-clean",
+                                "Clean",
+                                p,
+                                cx,
+                                |t, cx| t.clean_project(cx),
+                            ))
+                            .child(crate::components::ide_btn(
+                                "rp-test",
+                                "Test",
+                                p,
+                                cx,
+                                |t, cx| t.run_unit_tests(cx),
+                            ))
                             .into_any_element(),
                         kv_row("Variant", app.selected_build_target.label(), p.accent, p)
                             .into_any_element(),
@@ -848,12 +1069,20 @@ fn render_right_panel(
                             .flex()
                             .flex_row()
                             .gap_1()
-                            .child(ide_btn("rp-dev-ref", "Refresh", p, cx, |t, cx| {
-                                t.refresh_devices(cx);
-                            }))
-                            .child(ide_btn("rp-live", "Live Studio", p, cx, |t, cx| {
-                                t.navigate(NavSection::LiveStudio, cx);
-                            }))
+                            .child(crate::components::ide_btn(
+                                "rp-dev-ref",
+                                "Refresh",
+                                p,
+                                cx,
+                                |t, cx| t.refresh_devices(cx),
+                            ))
+                            .child(crate::components::ide_btn(
+                                "rp-live",
+                                "Mirror",
+                                p,
+                                cx,
+                                |t, cx| t.navigate(NavSection::LiveStudio, cx),
+                            ))
                             .into_any_element(),
                         kv_row(
                             "Connected",
@@ -915,16 +1144,14 @@ fn render_right_panel(
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(ide_btn(
+                                .child(crate::components::ide_btn(
                                     "rp-ai-cfg",
                                     "Configure Providers",
                                     p,
                                     cx,
-                                    |t, cx| {
-                                        t.open_ai_provider_settings(cx);
-                                    },
+                                    |t, cx| t.open_ai_provider_settings(cx),
                                 ))
-                                .child(ide_btn(
+                                .child(crate::components::ide_btn(
                                     "rp-ai-err",
                                     "Explain Build Errors",
                                     p,
@@ -934,10 +1161,16 @@ fn render_right_panel(
                                         t.explain_build_errors(cx);
                                     },
                                 ))
-                                .child(ide_btn("rp-ai-cr", "Analyze Crash", p, cx, |t, cx| {
-                                    t.navigate(NavSection::AiAssistant, cx);
-                                    t.analyze_logcat_crash(cx);
-                                }))
+                                .child(crate::components::ide_btn(
+                                    "rp-ai-cr",
+                                    "Analyze Crash",
+                                    p,
+                                    cx,
+                                    |t, cx| {
+                                        t.navigate(NavSection::AiAssistant, cx);
+                                        t.analyze_logcat_crash(cx);
+                                    },
+                                ))
                                 .into_any_element(),
                         ]
                     }
@@ -953,6 +1186,8 @@ fn render_workspace(
     if app.show_setup {
         return div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(setup::render(app, p, cx))
             .into_any_element();
@@ -962,41 +1197,57 @@ fn render_workspace(
         NavSection::Overview => overview::render(app, p, cx).into_any_element(),
         NavSection::Projects => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(projects::render(app, p, cx))
             .into_any_element(),
         NavSection::Devices => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(devices::render(app, p, cx))
             .into_any_element(),
         NavSection::BuildManager => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(build::render(app, p, cx))
             .into_any_element(),
         NavSection::Logcat => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(logcat::render(app, p, cx))
             .into_any_element(),
         NavSection::LiveStudio => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(live_studio::render(app, p, cx))
             .into_any_element(),
         NavSection::AiAssistant => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(ai_assistant::render(app, p, cx))
             .into_any_element(),
         NavSection::SdkManager => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(sdk::render(app, p, cx))
             .into_any_element(),
         NavSection::Settings => div()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .p_4()
             .child(settings::render(app, p, cx))
             .into_any_element(),
@@ -1014,12 +1265,12 @@ fn dock_tab(
     let label = label.into();
     div()
         .id(id)
-        .h(px(28.0))
+        .h(px(30.0))
         .px_2p5()
         .flex()
         .items_center()
         .border_b_1()
-        .border_color(if active { p.accent } else { p.bg_card })
+        .border_color(if active { p.accent } else { p.bg_panel })
         .font_weight(if active {
             FontWeight::SEMIBOLD
         } else {
@@ -1060,20 +1311,24 @@ fn render_bottom_dock(
 
     div()
         .h(px(app.output_height))
+        .flex_none()
+        .rounded(px(radius::CARD))
+        .bg(p.bg_sidebar)
+        .border_1()
+        .border_color(p.border)
         .flex()
         .flex_col()
-        .bg(p.bg_panel)
-        .border_t_1()
-        .border_color(p.border)
+        .overflow_hidden()
         .child(
             div()
-                .h(px(28.0))
-                .px_2()
+                .h(px(30.0))
+                .px_2p5()
+                .flex_none()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .bg(p.bg_card)
+                .bg(p.bg_panel)
                 .border_b_1()
                 .border_color(p.border)
                 .child(
@@ -1210,7 +1465,8 @@ fn render_bottom_dock(
         .child(
             div()
                 .flex_1()
-                .p_2()
+                .min_h_0()
+                .p_2p5()
                 .font_family(font::MONO)
                 .flex()
                 .flex_col()
@@ -1331,20 +1587,31 @@ fn render_statusbar(app: &DroidForgeApp, p: Palette) -> impl IntoElement {
 
     div()
         .h(px(24.0))
+        .w_full()
+        .min_w_0()
         .px_3()
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
+        .gap_2()
+        .overflow_hidden()
         .bg(p.bg_statusbar)
         .border_t_1()
         .border_color(p.border)
         .font_family(font::MONO)
         .text_size(px(10.5))
         .text_color(p.text_secondary)
-        .child(app.status_message.clone())
         .child(
             div()
+                .min_w_0()
+                .overflow_hidden()
+                .child(app.status_message.clone()),
+        )
+        .child(
+            div()
+                .flex_none()
                 .flex()
                 .flex_row()
                 .gap_3()
@@ -1383,8 +1650,8 @@ fn render_command_palette(
 
     div()
         .absolute()
-        .top(px(52.0))
-        .left(px(360.0))
+        .top(px(48.0))
+        .left(px(320.0))
         .w(px(460.0))
         .p_3()
         .rounded(px(radius::CARD))
@@ -1402,10 +1669,18 @@ fn render_command_palette(
                 .justify_between()
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_xs()
-                        .text_color(p.text_primary)
-                        .child("Search Everywhere"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .child(icons::icon(icons::SEARCH, 13.0, p.accent))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .text_color(p.text_primary)
+                                .child("Search Everywhere"),
+                        ),
                 )
                 .child(
                     div()

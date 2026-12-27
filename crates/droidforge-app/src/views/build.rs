@@ -2,12 +2,14 @@
 
 use droidforge_domain::{BuildStatus, BuildTarget, DiagnosticSeverity};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
+use crate::components::{ide_accent_icon_btn, ide_btn, ide_icon_btn};
+use crate::icons;
 use crate::state::DroidForgeApp;
-use crate::theme::Palette;
+use crate::theme::{Palette, font, radius};
 
 pub fn render(
     app: &DroidForgeApp,
@@ -26,6 +28,8 @@ pub fn render(
 
     div()
         .size_full()
+        .min_w_0()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap_3()
@@ -35,83 +39,103 @@ pub fn render(
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap_3()
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_lg().child("Build Manager"))
-                        .child(div().text_xs().text_color(p.text_muted).child(format!(
-                            "Project: {active_name} • Target Device: {target_serial}"
-                        ))),
+                        .flex_row()
+                        .items_center()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .w(px(32.0))
+                                .h(px(32.0))
+                                .flex_none()
+                                .rounded(px(radius::MD))
+                                .bg(p.bg_floating)
+                                .border_1()
+                                .border_color(p.border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icons::icon(icons::HAMMER, 16.0, p.warning)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_base()
+                                        .text_color(p.text_primary)
+                                        .child("Build Manager"),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(font::MONO)
+                                        .text_size(px(11.0))
+                                        .text_color(p.text_muted)
+                                        .child(format!(
+                                            "Project: {active_name} • Target Device: {target_serial}"
+                                        )),
+                                ),
+                        ),
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
-                        .gap_2()
-                        .child(action_btn("bld-clean", "Clean", p, cx, |a, cx| {
+                        .gap_1p5()
+                        .child(ide_btn("bld-clean", "Clean", p, cx, |a, cx| {
                             a.clean_project(cx)
                         }))
-                        .child(action_btn("bld-test", "Run Tests", p, cx, |a, cx| {
+                        .child(ide_btn("bld-test", "Run Tests", p, cx, |a, cx| {
                             a.run_unit_tests(cx)
                         }))
                         .child(if app.is_building {
-                            div()
-                                .id("bld-cancel")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_sm()
-                                .bg(p.danger)
-                                .text_xs()
-                                .text_color(p.bg_panel)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_build(cx)))
-                                .child("Cancel Build")
-                                .into_any_element()
+                            crate::components::ide_accent_btn(
+                                "bld-cancel",
+                                "Cancel Build",
+                                p.danger,
+                                p.bg_app,
+                                cx,
+                                |this, cx| this.cancel_build(cx),
+                            )
+                            .into_any_element()
                         } else {
                             div()
                                 .flex()
                                 .flex_row()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("bld-run")
-                                        .px_3()
-                                        .py_1p5()
-                                        .rounded_sm()
-                                        .bg(p.bg_card)
-                                        .border_1()
-                                        .border_color(p.accent)
-                                        .text_xs()
-                                        .text_color(p.accent)
-                                        .cursor_pointer()
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.start_build(cx)),
-                                        )
-                                        .child("Build"),
-                                )
-                                .child(
-                                    div()
-                                        .id("bld-deploy")
-                                        .px_3()
-                                        .py_1p5()
-                                        .rounded_sm()
-                                        .bg(p.accent)
-                                        .text_xs()
-                                        .text_color(p.bg_panel)
-                                        .cursor_pointer()
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.build_and_deploy(cx)),
-                                        )
-                                        .child("Build & Deploy"),
-                                )
+                                .gap_1p5()
+                                .child(ide_icon_btn(
+                                    "bld-run",
+                                    icons::HAMMER,
+                                    p.warning,
+                                    "Build",
+                                    p,
+                                    cx,
+                                    |this, cx| this.start_build(cx),
+                                ))
+                                .child(ide_accent_icon_btn(
+                                    "bld-deploy",
+                                    icons::PLAY,
+                                    "Build & Deploy",
+                                    p.android,
+                                    p.bg_app,
+                                    cx,
+                                    |this, cx| this.build_and_deploy(cx),
+                                ))
                                 .into_any_element()
                         }),
                 ),
         )
         .child(
-            div().flex().flex_row().gap_2().children(
+            div().flex().flex_row().gap_1p5().children(
                 [
                     BuildTarget::DebugApk,
                     BuildTarget::ReleaseApk,
@@ -122,14 +146,15 @@ pub fn render(
                     let active = app.selected_build_target == target;
                     let bid = format!("target-{}", target.gradle_task());
                     div()
-                        .id(gpui::SharedString::from(bid))
+                        .id(SharedString::from(bid))
                         .px_3()
                         .py_1()
-                        .rounded_sm()
-                        .bg(if active { p.bg_active } else { p.bg_card })
+                        .rounded(px(radius::SM))
+                        .bg(if active { p.bg_active } else { p.bg_panel })
                         .border_1()
                         .border_color(if active { p.accent } else { p.border })
-                        .text_xs()
+                        .font_family(font::MONO)
+                        .text_size(px(11.0))
                         .text_color(if active {
                             p.text_primary
                         } else {
@@ -146,6 +171,8 @@ pub fn render(
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .min_h_0()
                 .flex()
                 .flex_row()
                 .gap_3()
@@ -153,9 +180,10 @@ pub fn render(
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .p_3()
-                        .rounded_md()
-                        .bg(p.bg_card)
+                        .rounded(px(radius::CARD))
+                        .bg(p.bg_sidebar)
                         .border_1()
                         .border_color(p.border)
                         .flex()
@@ -164,7 +192,9 @@ pub fn render(
                         .overflow_hidden()
                         .child(
                             div()
-                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .text_color(p.text_primary)
                                 .child(format!("Diagnostics ({})", app.build_diagnostics.len())),
                         )
                         .children(if app.build_diagnostics.is_empty() {
@@ -185,7 +215,8 @@ pub fn render(
                                         DiagnosticSeverity::Warning => p.warning,
                                     };
                                     div()
-                                        .text_xs()
+                                        .font_family(font::MONO)
+                                        .text_size(px(11.0))
                                         .text_color(c)
                                         .child(format!(
                                             "{}{} {}",
@@ -201,16 +232,23 @@ pub fn render(
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .p_3()
-                        .rounded_md()
-                        .bg(p.bg_card)
+                        .rounded(px(radius::CARD))
+                        .bg(p.bg_sidebar)
                         .border_1()
                         .border_color(p.border)
                         .flex()
                         .flex_col()
                         .gap_2()
                         .overflow_hidden()
-                        .child(div().text_sm().child("Build History"))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .text_color(p.text_primary)
+                                .child("Build History"),
+                        )
                         .children(if app.recent_builds.is_empty() {
                             vec![
                                 div()
@@ -225,14 +263,14 @@ pub fn render(
                                 .take(10)
                                 .map(|b| {
                                     let status_color = match b.status {
-                                        BuildStatus::Succeeded => p.success,
+                                        BuildStatus::Succeeded => p.android,
                                         BuildStatus::Failed => p.danger,
                                         BuildStatus::Cancelled => p.warning,
                                         _ => p.text_secondary,
                                     };
                                     div()
                                         .p_2()
-                                        .rounded_sm()
+                                        .rounded(px(radius::SM))
                                         .bg(p.bg_panel)
                                         .border_1()
                                         .border_color(p.border)
@@ -243,7 +281,10 @@ pub fn render(
                                         .text_xs()
                                         .child(format!("{} • {}", b.project_name, b.target.label()))
                                         .child(
-                                            div().text_color(status_color).child(b.status.label()),
+                                            div()
+                                                .font_family(font::MONO)
+                                                .text_color(status_color)
+                                                .child(b.status.label()),
                                         )
                                         .into_any_element()
                                 })
@@ -251,26 +292,4 @@ pub fn render(
                         }),
                 ),
         )
-}
-
-fn action_btn(
-    id: &'static str,
-    label: &'static str,
-    p: Palette,
-    cx: &mut Context<DroidForgeApp>,
-    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .px_3()
-        .py_1p5()
-        .rounded_sm()
-        .bg(p.bg_card)
-        .border_1()
-        .border_color(p.border)
-        .text_xs()
-        .text_color(p.text_primary)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-        .child(label)
 }

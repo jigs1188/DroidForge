@@ -1,4 +1,4 @@
-//! Centralized Obsidian Forge (Dark) and Studio Daylight (Light) design tokens
+//! Centralized Obsidian Forge Islands (Dark) and Studio Daylight (Light) design tokens
 //! plus bundled Manrope & JetBrains Mono font registration.
 
 use std::borrow::Cow;
@@ -25,10 +25,10 @@ pub fn load_bundled_fonts() -> Vec<Cow<'static, [u8]>> {
     ]
 }
 
-/// Corner radius scale (px) for Obsidian Forge islands & controls.
+/// Corner radius scale (px) for IntelliJ / Android Studio Islands surfaces.
 #[allow(dead_code)]
 pub mod radius {
-    pub const SM: f32 = 5.0;
+    pub const SM: f32 = 6.0;
     pub const MD: f32 = 8.0;
     pub const CARD: f32 = 10.0;
 }
@@ -77,21 +77,21 @@ impl Palette {
 
     pub fn dark() -> Self {
         Self {
-            bg_app: rgb(0x16171a).into(),
-            bg_editor: rgb(0x191b1f).into(),
-            bg_sidebar: rgb(0x1e2024).into(),
-            bg_panel: rgb(0x212429).into(),
-            bg_card: rgb(0x262930).into(),
-            bg_floating: rgb(0x2e323b).into(),
-            bg_hover: rgb(0x343944).into(),
-            bg_active: rgb(0x22324b).into(),
-            bg_toolbar: rgb(0x1c1e22).into(),
-            bg_statusbar: rgb(0x1a1c20).into(),
-            border: rgb(0x323640).into(),
-            border_subtle: rgb(0x282b33).into(),
-            text_primary: rgb(0xebeef5).into(),
-            text_secondary: rgb(0xa4acb9).into(),
-            text_muted: rgb(0x727a88).into(),
+            bg_app: rgb(0x121316).into(),
+            bg_editor: rgb(0x191b20).into(),
+            bg_sidebar: rgb(0x1d1f25).into(),
+            bg_panel: rgb(0x21242b).into(),
+            bg_card: rgb(0x262a33).into(),
+            bg_floating: rgb(0x2d323d).into(),
+            bg_hover: rgb(0x333946).into(),
+            bg_active: rgb(0x24385b).into(),
+            bg_toolbar: rgb(0x191b20).into(),
+            bg_statusbar: rgb(0x16181d).into(),
+            border: rgb(0x2e333e).into(),
+            border_subtle: rgb(0x252831).into(),
+            text_primary: rgb(0xedf0f7).into(),
+            text_secondary: rgb(0xa6aebd).into(),
+            text_muted: rgb(0x737b8b).into(),
             accent: rgb(0x548af7).into(),
             android: rgb(0x3ddc84).into(),
             success: rgb(0x3ddc84).into(),
@@ -111,17 +111,17 @@ impl Palette {
 
     pub fn light() -> Self {
         Self {
-            bg_app: rgb(0xeceef2).into(),
+            bg_app: rgb(0xe8ebf0).into(),
             bg_editor: rgb(0xffffff).into(),
-            bg_sidebar: rgb(0xf6f7fa).into(),
+            bg_sidebar: rgb(0xf7f8fa).into(),
             bg_panel: rgb(0xf3f5f8).into(),
             bg_card: rgb(0xffffff).into(),
-            bg_floating: rgb(0xe7eaf0).into(),
-            bg_hover: rgb(0xe2e6ee).into(),
-            bg_active: rgb(0xdce6fa).into(),
-            bg_toolbar: rgb(0xf2f4f7).into(),
-            bg_statusbar: rgb(0xe9ecf2).into(),
-            border: rgb(0xd5dae3).into(),
+            bg_floating: rgb(0xe6e9f0).into(),
+            bg_hover: rgb(0xe1e5ed).into(),
+            bg_active: rgb(0xdbe5fa).into(),
+            bg_toolbar: rgb(0xf3f5f8).into(),
+            bg_statusbar: rgb(0xeaeef4).into(),
+            border: rgb(0xd4d9e2).into(),
             border_subtle: rgb(0xe4e8ef).into(),
             text_primary: rgb(0x181a1f).into(),
             text_secondary: rgb(0x4c5361).into(),

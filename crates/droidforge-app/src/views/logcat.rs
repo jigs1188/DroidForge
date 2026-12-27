@@ -2,12 +2,14 @@
 
 use droidforge_domain::LogLevel;
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
+use crate::components::{ide_accent_icon_btn, ide_btn};
+use crate::icons;
 use crate::state::DroidForgeApp;
-use crate::theme::Palette;
+use crate::theme::{Palette, font, radius};
 
 pub fn render(
     app: &DroidForgeApp,
@@ -28,6 +30,8 @@ pub fn render(
 
     div()
         .size_full()
+        .min_w_0()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap_3()
@@ -37,55 +41,101 @@ pub fn render(
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap_3()
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_lg().child("Logcat"))
+                        .flex_row()
+                        .items_center()
+                        .gap_2p5()
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(p.text_muted)
-                                .child(format!(
-                                    "Buffered: {} (bounded) • Status: {}",
-                                    app.logcat_entries.len(),
-                                    if streaming {
-                                        if app.logcat_paused { "Paused" } else { "Streaming" }
-                                    } else {
-                                        "Stopped"
-                                    }
-                                )),
+                                .w(px(32.0))
+                                .h(px(32.0))
+                                .flex_none()
+                                .rounded(px(radius::MD))
+                                .bg(p.bg_floating)
+                                .border_1()
+                                .border_color(p.border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icons::icon(icons::LOGCAT, 16.0, p.cyan)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_base()
+                                        .text_color(p.text_primary)
+                                        .child("Logcat"),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(font::MONO)
+                                        .text_size(px(11.0))
+                                        .text_color(p.text_muted)
+                                        .child(format!(
+                                            "Buffered: {} (bounded) • Status: {}",
+                                            app.logcat_entries.len(),
+                                            if streaming {
+                                                if app.logcat_paused {
+                                                    "Paused"
+                                                } else {
+                                                    "Streaming"
+                                                }
+                                            } else {
+                                                "Stopped"
+                                            }
+                                        )),
+                                ),
                         ),
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
-                        .gap_2()
+                        .gap_1p5()
                         .child(if streaming {
-                            log_btn("lc-stop", "Stop", p.danger, p, cx, |a, cx| {
-                                a.stop_logcat(cx)
-                            })
+                            crate::components::ide_accent_btn(
+                                "lc-stop",
+                                "Stop",
+                                p.danger,
+                                p.bg_app,
+                                cx,
+                                |a, cx| a.stop_logcat(cx),
+                            )
                             .into_any_element()
                         } else {
-                            log_btn("lc-start", "Start Stream", p.accent, p, cx, |a, cx| {
-                                a.start_logcat(cx)
-                            })
+                            ide_accent_icon_btn(
+                                "lc-start",
+                                icons::PLAY,
+                                "Start Stream",
+                                p.android,
+                                p.bg_app,
+                                cx,
+                                |a, cx| a.start_logcat(cx),
+                            )
                             .into_any_element()
                         })
-                        .child(log_btn(
+                        .child(ide_btn(
                             "lc-pause",
                             if app.logcat_paused { "Resume" } else { "Pause" },
-                            p.text_primary,
                             p,
                             cx,
                             |a, cx| a.toggle_logcat_pause(cx),
                         ))
-                        .child(log_btn("lc-clear", "Clear", p.text_primary, p, cx, |a, cx| {
+                        .child(ide_btn("lc-clear", "Clear", p, cx, |a, cx| {
                             a.clear_logcat(cx)
                         }))
-                        .child(log_btn("lc-export", "Export", p.text_primary, p, cx, |a, cx| {
+                        .child(ide_btn("lc-export", "Export", p, cx, |a, cx| {
                             a.export_logcat_dialog(cx)
                         })),
                 ),
@@ -94,7 +144,7 @@ pub fn render(
             div()
                 .flex()
                 .flex_row()
-                .gap_2()
+                .gap_1p5()
                 .children(
                     [
                         LogLevel::Verbose,
@@ -109,14 +159,15 @@ pub fn render(
                         let active = app.logcat_min_level == lvl;
                         let lid = format!("lc-lvl-{}", lvl.short());
                         div()
-                            .id(gpui::SharedString::from(lid))
-                            .px_2()
+                            .id(SharedString::from(lid))
+                            .px_2p5()
                             .py_1()
-                            .rounded_sm()
-                            .bg(if active { p.bg_active } else { p.bg_card })
+                            .rounded(px(radius::SM))
+                            .bg(if active { p.bg_active } else { p.bg_panel })
                             .border_1()
                             .border_color(if active { p.accent } else { p.border })
-                            .text_xs()
+                            .font_family(font::MONO)
+                            .text_size(px(11.0))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_logcat_level(lvl, cx);
@@ -127,13 +178,13 @@ pub fn render(
                 .child(
                     div()
                         .id("lc-crashes")
-                        .px_2()
+                        .px_2p5()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(px(radius::SM))
                         .bg(if app.logcat_only_crashes {
                             p.bg_active
                         } else {
-                            p.bg_card
+                            p.bg_panel
                         })
                         .border_1()
                         .border_color(if app.logcat_only_crashes {
@@ -155,11 +206,14 @@ pub fn render(
         .child(
             div()
                 .flex_1()
-                .p_2()
-                .rounded_md()
-                .bg(p.bg_panel)
+                .min_w_0()
+                .min_h_0()
+                .p_3()
+                .rounded(px(radius::CARD))
+                .bg(p.bg_sidebar)
                 .border_1()
                 .border_color(p.border)
+                .font_family(font::MONO)
                 .flex()
                 .flex_col()
                 .gap_0p5()
@@ -168,6 +222,7 @@ pub fn render(
                     vec![
                         div()
                             .p_3()
+                            .font_family(font::UI)
                             .text_xs()
                             .text_color(p.text_muted)
                             .child("No Logcat entries matching current filters. Connect an Android device and click Start Stream.")
@@ -195,7 +250,7 @@ pub fn render(
                                 ""
                             };
                             div()
-                                .text_xs()
+                                .text_size(px(11.0))
                                 .text_color(color)
                                 .child(format!(
                                     "{} {:>5} {} {}: {}{badge}",
@@ -206,27 +261,4 @@ pub fn render(
                         .collect()
                 }),
         )
-}
-
-fn log_btn(
-    id: &'static str,
-    label: &'static str,
-    fg: gpui::Hsla,
-    p: Palette,
-    cx: &mut Context<DroidForgeApp>,
-    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .px_3()
-        .py_1p5()
-        .rounded_sm()
-        .bg(p.bg_card)
-        .border_1()
-        .border_color(p.border)
-        .text_xs()
-        .text_color(fg)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-        .child(label)
 }

@@ -29,6 +29,8 @@ pub fn render(
 
     div()
         .size_full()
+        .min_w_0()
+        .min_h_0()
         .flex()
         .flex_col()
         .bg(p.bg_editor)
@@ -46,6 +48,8 @@ pub fn render(
                 .border_color(p.border)
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -122,6 +126,7 @@ pub fn render(
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
                         .gap_1()

@@ -48,7 +48,9 @@ public static class DroidForgeWindowProbe
 
             StringBuilder title = new StringBuilder(512);
             GetWindowText(hWnd, title, title.Capacity);
-            if (String.Equals(title.ToString(), expectedTitle, StringComparison.Ordinal))
+            string actual = title.ToString();
+            if (String.Equals(actual, expectedTitle, StringComparison.Ordinal) ||
+                actual.StartsWith(expectedTitle, StringComparison.Ordinal))
             {
                 found = hWnd;
                 return false;

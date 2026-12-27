@@ -152,6 +152,7 @@ pub struct DroidForgeApp {
     pub show_command_palette: bool,
     pub palette_query: String,
     pub show_setup: bool,
+    pub force_ide_start: bool,
     pub welcome_tab: WelcomeTab,
     pub project_search_query: String,
     pub new_proj_template: ProjectTemplate,
@@ -269,6 +270,7 @@ impl DroidForgeApp {
             show_command_palette: false,
             palette_query: String::new(),
             show_setup: false,
+            force_ide_start: false,
             welcome_tab: WelcomeTab::Projects,
             project_search_query: String::new(),
             new_proj_template: ProjectTemplate::EmptyActivity,
@@ -1701,7 +1703,9 @@ impl DroidForgeApp {
                 } => {
                     let readiness_ref = &*readiness;
                     self.theme_mode = settings.theme;
-                    self.active_section = if projects.is_empty() {
+                    self.active_section = if self.force_ide_start {
+                        NavSection::Inspector
+                    } else if projects.is_empty() {
                         NavSection::Overview
                     } else {
                         settings.startup_section

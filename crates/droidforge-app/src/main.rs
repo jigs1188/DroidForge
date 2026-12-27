@@ -5,6 +5,7 @@
 mod components;
 mod dialogs;
 mod editor;
+mod icons;
 mod state;
 mod theme;
 mod views;
@@ -35,20 +36,30 @@ fn main() {
                 tracing::warn!("failed to register bundled studio fonts: {err}");
             }
 
-            let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
+            let bounds = Bounds::centered(None, size(px(1200.0), px(740.0)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(1024.0), px(660.0))),
+                window_min_size: Some(size(px(880.0), px(580.0))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("DroidForge — Android Studio".into()),
+                    title: Some("DroidForge".into()),
                     appears_transparent: false,
                     traffic_light_position: None,
                 }),
                 ..Default::default()
             };
 
-            cx.open_window(options, |_window, cx| cx.new(DroidForgeApp::new))
-                .detach();
+            let start_in_ide = std::env::args().any(|arg| arg == "--ide");
+            cx.open_window(options, move |_window, cx| {
+                cx.new(|cx| {
+                    let mut app = DroidForgeApp::new(cx);
+                    if start_in_ide {
+                        app.force_ide_start = true;
+                        app.active_section = droidforge_domain::NavSection::Inspector;
+                    }
+                    app
+                })
+            })
+            .detach();
             cx.activate(true);
         });
 }

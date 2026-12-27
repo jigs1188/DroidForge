@@ -4,13 +4,12 @@
 //! versions, and actionable installation instructions for missing dependencies.
 
 use droidforge_domain::NavSection;
-use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div,
-};
+use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, px};
 
+use crate::components::{ide_accent_btn, ide_icon_btn, status_badge};
+use crate::icons;
 use crate::state::DroidForgeApp;
-use crate::theme::Palette;
+use crate::theme::{Palette, font, radius};
 
 pub fn render(
     app: &DroidForgeApp,
@@ -99,6 +98,8 @@ pub fn render(
 
     div()
         .size_full()
+        .min_w_0()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap_3()
@@ -108,72 +109,94 @@ pub fn render(
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap_3()
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_lg().child("First-Launch Setup Check"))
+                        .flex_row()
+                        .items_center()
+                        .gap_2p5()
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(p.text_muted)
-                                .child("DroidForge checks local tooling without downloading anything automatically."),
+                                .w(px(32.0))
+                                .h(px(32.0))
+                                .flex_none()
+                                .rounded(px(radius::MD))
+                                .bg(p.bg_floating)
+                                .border_1()
+                                .border_color(p.border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icons::icon(icons::CHECK_SHIELD, 16.0, p.android)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_base()
+                                        .text_color(p.text_primary)
+                                        .child("Setup & Environment Check"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_muted)
+                                        .child("DroidForge inspects local Android tooling without downloading anything silently."),
+                                ),
                         ),
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("setup-recheck")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_sm()
-                                .bg(p.bg_card)
-                                .border_1()
-                                .border_color(p.border)
-                                .text_xs()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.refresh_sdk(cx)))
-                                .child("Re-check Environment"),
-                        )
-                        .child(
-                            div()
-                                .id("setup-continue")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_sm()
-                                .bg(p.accent)
-                                .text_xs()
-                                .text_color(p.bg_panel)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.navigate(NavSection::Overview, cx);
-                                }))
-                                .child("Go to Overview"),
-                        ),
+                        .gap_1p5()
+                        .child(ide_icon_btn(
+                            "setup-recheck",
+                            icons::REFRESH,
+                            p.text_secondary,
+                            "Re-check Environment",
+                            p,
+                            cx,
+                            |this, cx| this.refresh_sdk(cx),
+                        ))
+                        .child(ide_accent_btn(
+                            "setup-continue",
+                            "Back to Welcome",
+                            p.accent,
+                            p.bg_editor,
+                            cx,
+                            |this, cx| this.navigate(NavSection::Overview, cx),
+                        )),
                 ),
         )
         .child(
             div()
                 .flex_1()
-                .p_3()
-                .rounded_md()
-                .bg(p.bg_card)
+                .min_w_0()
+                .min_h_0()
+                .p_4()
+                .rounded(px(radius::CARD))
+                .bg(p.bg_sidebar)
                 .border_1()
                 .border_color(p.border)
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_1()
+                .overflow_hidden()
                 .children(rows),
         )
 }
 
 fn dep_row(name: &'static str, ok: bool, detail: String, p: Palette) -> gpui::AnyElement {
-    let color = if ok { p.success } else { p.warning };
+    let color = if ok { p.android } else { p.warning };
     let status = if ok { "OK" } else { "Missing / Optional" };
     div()
         .py_2()
@@ -181,27 +204,30 @@ fn dep_row(name: &'static str, ok: bool, detail: String, p: Palette) -> gpui::An
         .flex_row()
         .items_center()
         .justify_between()
+        .gap_3()
         .border_b_1()
-        .border_color(p.border)
+        .border_color(p.border_subtle)
         .child(
             div()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_sm().child(name))
-                .child(div().text_xs().text_color(p.text_muted).child(detail)),
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .font_family(font::MONO)
+                        .text_size(px(11.0))
+                        .text_color(p.text_muted)
+                        .child(detail),
+                ),
         )
-        .child(
-            div()
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .bg(p.bg_panel)
-                .border_1()
-                .border_color(color)
-                .text_xs()
-                .text_color(color)
-                .child(status),
-        )
+        .child(status_badge(status, color, p))
         .into_any_element()
 }
