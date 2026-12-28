@@ -584,6 +584,244 @@ fn default_startup_section() -> NavSection {
     NavSection::Overview
 }
 
+/// Runtime status of the Kotlin Language Server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LspServerStatus {
+    Stopped,
+    Starting,
+    Indexing {
+        message: String,
+        percentage: Option<u8>,
+    },
+    Ready {
+        server_name: String,
+        server_version: Option<String>,
+        experimental_agp: bool,
+    },
+    Error {
+        message: String,
+    },
+}
+
+impl LspServerStatus {
+    pub fn short_label(&self) -> String {
+        match self {
+            Self::Stopped => "LSP: Off".to_string(),
+            Self::Starting => "LSP: Starting".to_string(),
+            Self::Indexing {
+                percentage: Some(pct),
+                ..
+            } => format!("LSP: Indexing {pct}%"),
+            Self::Indexing { .. } => "LSP: Indexing".to_string(),
+            Self::Ready { .. } => "LSP: Ready".to_string(),
+            Self::Error { .. } => "LSP: Error".to_string(),
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+}
+
+/// Zero-based LSP character position (UTF-16 code units per LSP spec).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspPosition {
+    pub line: u32,
+    pub character: u32,
+}
+
+/// Zero-based half-open LSP range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspRange {
+    pub start: LspPosition,
+    pub end: LspPosition,
+}
+
+/// Source location returned by definition/references requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspLocation {
+    pub path: PathBuf,
+    pub range: LspRange,
+}
+
+/// Severity of an LSP diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LspDiagnosticSeverity {
+    Error,
+    Warning,
+    Information,
+    Hint,
+}
+
+impl LspDiagnosticSeverity {
+    pub fn from_lsp(code: u64) -> Self {
+        match code {
+            1 => Self::Error,
+            2 => Self::Warning,
+            3 => Self::Information,
+            _ => Self::Hint,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Error => "Error",
+            Self::Warning => "Warning",
+            Self::Information => "Info",
+            Self::Hint => "Hint",
+        }
+    }
+}
+
+/// Live language diagnostic published by the Kotlin Language Server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspDiagnostic {
+    pub path: PathBuf,
+    pub range: LspRange,
+    pub severity: LspDiagnosticSeverity,
+    pub code: Option<String>,
+    pub source: Option<String>,
+    pub message: String,
+}
+
+/// Code completion item returned by the Kotlin Language Server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspCompletionItem {
+    pub label: String,
+    pub kind_label: String,
+    pub detail: Option<String>,
+    pub documentation: Option<String>,
+    pub insert_text: String,
+    pub sort_text: Option<String>,
+}
+
+/// Parameter entry inside signature help.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspParameterInfo {
+    pub label: String,
+}
+
+/// Signature entry inside signature help.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspSignatureInfo {
+    pub label: String,
+    pub documentation: Option<String>,
+    pub parameters: Vec<LspParameterInfo>,
+    pub active_parameter: Option<u32>,
+}
+
+/// Active function/method signature help payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspSignatureHelp {
+    pub signatures: Vec<LspSignatureInfo>,
+    pub active_signature: usize,
+    pub active_parameter: usize,
+}
+
+/// Hover documentation and type info payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspHoverInfo {
+    pub contents: String,
+    pub range: Option<LspRange>,
+}
+
+/// Single decoded semantic token (absolute line/character coordinates).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspSemanticToken {
+    pub line: u32,
+    pub start_char: u32,
+    pub length: u32,
+    pub token_type: u32,
+    pub modifiers: u32,
+}
+
+/// Lifecycle phase of Gradle project synchronization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GradleSyncPhase {
+    Idle,
+    Inspecting,
+    ImportingLsp,
+    ResolvingDependencies,
+    Succeeded,
+    Failed,
+}
+
+impl GradleSyncPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Inspecting => "Inspecting",
+            Self::ImportingLsp => "Importing (LSP)",
+            Self::ResolvingDependencies => "Resolving deps",
+            Self::Succeeded => "Synced",
+            Self::Failed => "Sync failed",
+        }
+    }
+
+    pub fn is_busy(self) -> bool {
+        matches!(
+            self,
+            Self::Inspecting | Self::ImportingLsp | Self::ResolvingDependencies
+        )
+    }
+}
+
+/// Metadata extracted by inspecting Gradle project files before sync.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GradleProjectInspection {
+    pub root_path: PathBuf,
+    pub settings_file: Option<PathBuf>,
+    pub root_build_file: Option<PathBuf>,
+    pub wrapper_properties: Option<PathBuf>,
+    pub gradle_version: Option<String>,
+    pub version_catalog_path: Option<PathBuf>,
+    pub modules: Vec<String>,
+    pub android_app_modules: Vec<String>,
+    pub agp_version: Option<String>,
+    pub kotlin_version: Option<String>,
+    pub has_wrapper: bool,
+}
+
+/// Current Gradle project synchronization state reported to the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GradleSyncStatus {
+    pub phase: GradleSyncPhase,
+    pub project_id: Option<Uuid>,
+    pub project_name: Option<String>,
+    pub message: String,
+    pub agp_version: Option<String>,
+    pub kotlin_version: Option<String>,
+    pub gradle_version: Option<String>,
+    pub modules: Vec<String>,
+    pub android_app_modules: Vec<String>,
+    pub uses_version_catalog: bool,
+    pub lsp_import_active: bool,
+    pub warnings: Vec<String>,
+    pub error: Option<String>,
+    pub synced_at: Option<DateTime<Utc>>,
+}
+
+impl Default for GradleSyncStatus {
+    fn default() -> Self {
+        Self {
+            phase: GradleSyncPhase::Idle,
+            project_id: None,
+            project_name: None,
+            message: "Not synced".to_string(),
+            agp_version: None,
+            kotlin_version: None,
+            gradle_version: None,
+            modules: Vec::new(),
+            android_app_modules: Vec::new(),
+            uses_version_catalog: false,
+            lsp_import_active: false,
+            warnings: Vec::new(),
+            error: None,
+            synced_at: None,
+        }
+    }
+}
+
 /// Application-wide persisted settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -620,6 +858,10 @@ pub struct AppSettings {
     pub ui_compact: bool,
     #[serde(default = "default_startup_section")]
     pub startup_section: NavSection,
+    #[serde(default)]
+    pub kotlin_lsp_path_override: Option<PathBuf>,
+    #[serde(default = "default_true")]
+    pub kotlin_lsp_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -645,6 +887,8 @@ impl Default for AppSettings {
             terminal_font_size: default_terminal_font_size(),
             ui_compact: true,
             startup_section: default_startup_section(),
+            kotlin_lsp_path_override: None,
+            kotlin_lsp_enabled: true,
         }
     }
 }
@@ -811,6 +1055,62 @@ pub enum AppCommand {
     StopTerminal,
     /// Persist a new theme preference.
     SetTheme(ThemeMode),
+    /// Start or attach the Kotlin Language Server for a project root.
+    StartKotlinLsp { project_root: Option<PathBuf> },
+    /// Stop the active Kotlin Language Server.
+    StopKotlinLsp,
+    /// Restart the Kotlin Language Server cleanly.
+    RestartKotlinLsp,
+    /// Notify the language server that a document opened.
+    LspDidOpen {
+        path: PathBuf,
+        language_id: String,
+        text: String,
+    },
+    /// Notify the language server that a document's text changed.
+    LspDidChange { path: PathBuf, text: String },
+    /// Notify the language server that a document was saved.
+    LspDidSave { path: PathBuf, text: String },
+    /// Notify the language server that a document closed.
+    LspDidClose { path: PathBuf },
+    /// Request code completion at a zero-based LSP position.
+    LspRequestCompletion {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    /// Request signature help at a zero-based LSP position.
+    LspRequestSignatureHelp {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    /// Request hover documentation/type info at a zero-based LSP position.
+    LspRequestHover {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    /// Request go-to-definition locations at a zero-based LSP position.
+    LspRequestDefinition {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    /// Request find-references locations at a zero-based LSP position.
+    LspRequestReferences {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    /// Request organize imports code action for a Kotlin document.
+    LspOrganizeImports { path: PathBuf },
+    /// Request semantic tokens for a Kotlin document.
+    LspRequestSemanticTokens { path: PathBuf },
+    /// Cancel outstanding LSP requests for a document or all documents.
+    LspCancelPending { path: Option<PathBuf> },
+    /// Run Gradle project inspection, dependency check, and LSP workspace sync.
+    SyncGradleProject { project_id: Uuid },
     /// Clear the in-memory bottom output buffer.
     ClearOutput,
     /// Request graceful core shutdown.
@@ -896,6 +1196,44 @@ pub enum AppEvent {
     },
     ReadinessUpdated {
         readiness: SystemReadiness,
+    },
+    LspStatusChanged {
+        status: LspServerStatus,
+    },
+    LspDiagnosticsUpdated {
+        path: PathBuf,
+        diagnostics: Vec<LspDiagnostic>,
+    },
+    LspCompletionReceived {
+        path: PathBuf,
+        items: Vec<LspCompletionItem>,
+    },
+    LspSignatureHelpReceived {
+        path: PathBuf,
+        signature_help: Option<LspSignatureHelp>,
+    },
+    LspHoverReceived {
+        path: PathBuf,
+        hover: Option<LspHoverInfo>,
+    },
+    LspDefinitionReceived {
+        path: PathBuf,
+        locations: Vec<LspLocation>,
+    },
+    LspReferencesReceived {
+        path: PathBuf,
+        locations: Vec<LspLocation>,
+    },
+    LspOrganizeImportsResult {
+        path: PathBuf,
+        edits: Vec<(LspRange, String)>,
+    },
+    LspSemanticTokensReceived {
+        path: PathBuf,
+        tokens: Vec<LspSemanticToken>,
+    },
+    GradleSyncStatusChanged {
+        status: GradleSyncStatus,
     },
     OutputAppended {
         line: OutputLogLine,

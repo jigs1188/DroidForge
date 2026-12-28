@@ -17,6 +17,7 @@ droidforge-build.workspace = true
 droidforge-devices.workspace = true
 droidforge-domain.workspace = true
 droidforge-logcat.workspace = true
+droidforge-lsp.workspace = true
 droidforge-persistence.workspace = true
 droidforge-process.workspace = true
 droidforge-projects.workspace = true

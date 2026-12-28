@@ -40,6 +40,17 @@ impl EditorLanguage {
         }
     }
 
+    pub fn lsp_language_id(self) -> &'static str {
+        match self {
+            Self::Kotlin | Self::Gradle => "kotlin",
+            Self::Java => "java",
+            Self::Xml => "xml",
+            Self::Json => "json",
+            Self::Toml => "toml",
+            Self::PlainText => "plaintext",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Kotlin => "Kotlin",
@@ -594,6 +605,95 @@ impl EditorTab {
         }
     }
 
+    /// Convert the current UTF-8 cursor byte offset to a zero-based LSP UTF-16 `(line, character)`.
+    pub fn cursor_lsp_position(&self) -> (u32, u32) {
+        let clamped = self.cursor.min(self.content.len());
+        let mut line: u32 = 0;
+        let mut character: u32 = 0;
+        for ch in self.content[..clamped].chars() {
+            if ch == '\n' {
+                line += 1;
+                character = 0;
+            } else if ch != '\r' {
+                character += ch.len_utf16() as u32;
+            }
+        }
+        (line, character)
+    }
+
+    /// Move the cursor to a zero-based LSP UTF-16 `(line, character)` position.
+    pub fn set_cursor_lsp_position(&mut self, line: u32, character: u32) {
+        let mut cur_line: u32 = 0;
+        let mut cur_utf16: u32 = 0;
+        for (idx, ch) in self.content.char_indices() {
+            if cur_line == line && cur_utf16 >= character {
+                self.cursor = idx;
+                self.selection_anchor = None;
+                return;
+            }
+            if ch == '\n' {
+                if cur_line == line {
+                    self.cursor = idx;
+                    self.selection_anchor = None;
+                    return;
+                }
+                cur_line += 1;
+                cur_utf16 = 0;
+            } else if ch != '\r' {
+                cur_utf16 += ch.len_utf16() as u32;
+            }
+        }
+        self.cursor = self.content.len();
+        self.selection_anchor = None;
+    }
+
+    /// Return the identifier prefix immediately preceding the cursor for completion replacement.
+    pub fn word_prefix_at_cursor(&self) -> Range<usize> {
+        let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let start = self.content[..self.cursor.min(self.content.len())]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| is_word(*c))
+            .last()
+            .map(|(i, _)| i)
+            .unwrap_or(self.cursor);
+        start..self.cursor.min(self.content.len())
+    }
+
+    /// Insert an accepted LSP completion item, replacing the identifier prefix before the cursor.
+    pub fn apply_completion_insert(&mut self, insert_text: &str) {
+        let range = self.word_prefix_at_cursor();
+        self.push_undo();
+        self.content.replace_range(range.clone(), insert_text);
+        self.cursor = range.start + insert_text.len();
+        self.selection_anchor = None;
+        self.is_dirty = true;
+    }
+
+    /// Apply a batch of LSP text edits (e.g. from Organize Imports) in reverse document order.
+    pub fn apply_lsp_edits(&mut self, mut edits: Vec<(droidforge_domain::LspRange, String)>) {
+        if edits.is_empty() {
+            return;
+        }
+        self.push_undo();
+        edits.sort_by(|a, b| {
+            b.0.start
+                .line
+                .cmp(&a.0.start.line)
+                .then(b.0.start.character.cmp(&a.0.start.character))
+        });
+        for (range, new_text) in edits {
+            let start = lsp_pos_to_byte(&self.content, range.start.line, range.start.character);
+            let end = lsp_pos_to_byte(&self.content, range.end.line, range.end.character);
+            if start <= end && end <= self.content.len() {
+                self.content.replace_range(start..end, &new_text);
+            }
+        }
+        self.cursor = self.cursor.min(self.content.len());
+        self.selection_anchor = None;
+        self.is_dirty = true;
+    }
+
     pub fn display_title(&self) -> String {
         let base = self
             .path
@@ -695,6 +795,26 @@ pub fn list_project_files(root: &Path, max_files: usize) -> Vec<PathBuf> {
     }
     results.sort();
     results
+}
+
+fn lsp_pos_to_byte(text: &str, line: u32, character: u32) -> usize {
+    let mut cur_line: u32 = 0;
+    let mut cur_utf16: u32 = 0;
+    for (idx, ch) in text.char_indices() {
+        if cur_line == line && cur_utf16 >= character {
+            return idx;
+        }
+        if ch == '\n' {
+            if cur_line == line {
+                return idx;
+            }
+            cur_line += 1;
+            cur_utf16 = 0;
+        } else if ch != '\r' {
+            cur_utf16 += ch.len_utf16() as u32;
+        }
+    }
+    text.len()
 }
 
 #[cfg(test)]
@@ -815,5 +935,30 @@ mod tests {
         let tab = sample_tab("fun a() {} fun b() {}");
         assert_eq!(tab.find_all("fun").len(), 2);
         assert!(tab.find_all("").is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn applies_lsp_completion_prefix_and_organize_imports_edits() {
+        let mut tab = sample_tab("import java.util.Date\nfun main() {\n    pri\n}");
+        tab.cursor = tab.content.find("pri").expect("pri") + 3;
+        tab.apply_completion_insert("println()");
+        assert!(tab.content.contains("    println()\n"));
+
+        tab.apply_lsp_edits(vec![(
+            droidforge_domain::LspRange {
+                start: droidforge_domain::LspPosition {
+                    line: 0,
+                    character: 0,
+                },
+                end: droidforge_domain::LspPosition {
+                    line: 1,
+                    character: 0,
+                },
+            },
+            String::new(),
+        )]);
+        assert!(!tab.content.contains("java.util.Date"));
+        assert!(tab.content.starts_with("fun main()"));
     }
 }

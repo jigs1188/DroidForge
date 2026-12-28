@@ -390,6 +390,78 @@ fn render_editor(
             cx,
             |a, cx| a.toggle_editor_autosave(cx),
         ))
+        .child(action_row(
+            "Kotlin Language Server (JetBrains kotlin-lsp)",
+            if app.settings.kotlin_lsp_enabled {
+                "Enabled — experimental Android Gradle Plugin import"
+            } else {
+                "Disabled — using lightweight syntax tokenizer fallback"
+            },
+            if app.settings.kotlin_lsp_enabled {
+                "Disable LSP"
+            } else {
+                "Enable LSP"
+            },
+            "set-kotlin-lsp-toggle",
+            p,
+            cx,
+            |a, cx| a.toggle_kotlin_lsp(cx),
+        ))
+        .child(action_row(
+            "Kotlin LSP Server Control",
+            "Restart server after installing kotlin-lsp or changing its path",
+            "Restart LSP",
+            "set-kotlin-lsp-restart",
+            p,
+            cx,
+            |a, cx| a.restart_kotlin_lsp(cx),
+        ))
+        .child(
+            div()
+                .py_2()
+                .border_b_1()
+                .border_color(p.border)
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child("Kotlin LSP Executable Path (optional override)"),
+                )
+                .child(crate::components::studio_input_box(
+                    "set-kotlin-lsp-path",
+                    &app.kotlin_lsp_path_input,
+                    "Leave empty to auto-discover kotlin-lsp / intellij-server on PATH",
+                    app.active_form_field == Some(FormField::KotlinLspPath),
+                    p,
+                    cx,
+                    FormField::KotlinLspPath,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_1p5()
+                        .child(ide_btn(
+                            "set-kotlin-lsp-save",
+                            "Save Path",
+                            p.accent,
+                            p,
+                            cx,
+                            |a, cx| a.save_kotlin_lsp_path(cx),
+                        ))
+                        .child(ide_btn(
+                            "set-kotlin-lsp-clear",
+                            "Auto-discover",
+                            p.text_secondary,
+                            p,
+                            cx,
+                            |a, cx| a.clear_kotlin_lsp_path(cx),
+                        )),
+                ),
+        )
 }
 
 fn render_terminal(

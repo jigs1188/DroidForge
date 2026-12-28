@@ -1,6 +1,6 @@
 # Architecture
 
-DroidForge is a Rust workspace with 14 crates. The desktop UI is built with GPUI 0.3.0 and communicates with application services through typed commands and events.
+DroidForge is a Rust workspace with 15 crates. The desktop UI is built with GPUI 0.3.0 and communicates with application services through typed commands and events.
 
 ## Workspace map
 
@@ -13,6 +13,7 @@ DroidForge is a Rust workspace with 14 crates. The desktop UI is built with GPUI
 | `droidforge-devices` | Device discovery, property enrichment and device lifecycle coordination. |
 | `droidforge-projects` | Android Gradle project inspection and project registry/persistence integration. |
 | `droidforge-build` | Gradle task execution planning, build process lifecycle and artifact discovery. |
+| `droidforge-lsp` | Asynchronous JSON-RPC stdio Kotlin Language Server (`kotlin-lsp`) client, framing, and document sync. |
 | `droidforge-sdk` | Android SDK, JDK, Gradle, platform-tools and related environment discovery. |
 | `droidforge-logcat` | Logcat parsing, severity filtering, crash/ANR detection and bounded buffers. |
 | `droidforge-streaming` | `scrcpy` discovery and managed process/session lifecycle. |

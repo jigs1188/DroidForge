@@ -1,15 +1,17 @@
 //! GPUI root application state communicating with `CoreHandle` via typed commands/events.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use droidforge_core::CoreHandle;
 use droidforge_domain::{
     AiChatMessage, AiModelInfo, AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand,
-    AppEvent, AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, LogEntry, LogLevel,
-    NavSection, NewProjectRequest, OutputLogLine, OutputSeverity, Project, StreamingSession,
-    SystemReadiness, ThemeMode,
+    AppEvent, AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, GradleSyncPhase,
+    GradleSyncStatus, LogEntry, LogLevel, LspCompletionItem, LspDiagnostic, LspHoverInfo,
+    LspLocation, LspSemanticToken, LspServerStatus, LspSignatureHelp, NavSection,
+    NewProjectRequest, OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness,
+    ThemeMode,
 };
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent};
 use uuid::Uuid;
@@ -134,6 +136,7 @@ pub enum FormField {
     NewProjectPackage,
     NewProjectParentDir,
     CommandPaletteSearch,
+    KotlinLspPath,
 }
 
 /// Root view state owned by GPUI.
@@ -166,6 +169,18 @@ pub struct DroidForgeApp {
     pub editor: EditorWorkspace,
     pub editor_focus_handle: FocusHandle,
     pub editor_scroll_line: usize,
+    pub lsp_status: LspServerStatus,
+    pub lsp_diagnostics: HashMap<PathBuf, Vec<LspDiagnostic>>,
+    pub lsp_completions: Vec<LspCompletionItem>,
+    pub lsp_completion_selected: usize,
+    pub lsp_completion_open: bool,
+    pub lsp_signature_help: Option<LspSignatureHelp>,
+    pub lsp_hover: Option<LspHoverInfo>,
+    pub lsp_references: Vec<LspLocation>,
+    pub lsp_semantic_tokens: HashMap<PathBuf, Vec<LspSemanticToken>>,
+    pub gradle_sync_status: GradleSyncStatus,
+    pub gradle_sync_stale: bool,
+    pub kotlin_lsp_path_input: String,
     pub project_files: Vec<PathBuf>,
     pub readiness: Option<SystemReadiness>,
     pub devices: Vec<Device>,
@@ -288,6 +303,18 @@ impl DroidForgeApp {
             editor: EditorWorkspace::default(),
             editor_focus_handle: cx.focus_handle(),
             editor_scroll_line: 0,
+            lsp_status: LspServerStatus::Stopped,
+            lsp_diagnostics: HashMap::new(),
+            lsp_completions: Vec::new(),
+            lsp_completion_selected: 0,
+            lsp_completion_open: false,
+            lsp_signature_help: None,
+            lsp_hover: None,
+            lsp_references: Vec::new(),
+            lsp_semantic_tokens: HashMap::new(),
+            gradle_sync_status: GradleSyncStatus::default(),
+            gradle_sync_stale: false,
+            kotlin_lsp_path_input: String::new(),
             project_files: Vec::new(),
             readiness: None,
             devices: Vec::new(),
@@ -575,6 +602,184 @@ impl DroidForgeApp {
         .detach();
     }
 
+    pub fn sync_gradle_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_project().map(|p| p.id) {
+            self.gradle_sync_stale = false;
+            self.gradle_sync_status.phase = GradleSyncPhase::Inspecting;
+            self.gradle_sync_status.message = "Starting Gradle project sync...".to_string();
+            self.send(AppCommand::SyncGradleProject { project_id: id });
+            cx.notify();
+        } else {
+            self.status_message = "Open an Android Gradle project before syncing.".to_string();
+            cx.notify();
+        }
+    }
+
+    pub fn restart_kotlin_lsp(&mut self, cx: &mut Context<Self>) {
+        self.status_message = "Restarting Kotlin Language Server...".to_string();
+        self.send(AppCommand::RestartKotlinLsp);
+        cx.notify();
+    }
+
+    pub fn toggle_kotlin_lsp(&mut self, cx: &mut Context<Self>) {
+        self.settings.kotlin_lsp_enabled = !self.settings.kotlin_lsp_enabled;
+        self.send(AppCommand::SaveSettings(self.settings.clone()));
+        if self.settings.kotlin_lsp_enabled {
+            let root = self.active_project().map(|p| p.root_path.clone());
+            self.send(AppCommand::StartKotlinLsp { project_root: root });
+        } else {
+            self.lsp_completion_open = false;
+            self.lsp_hover = None;
+            self.lsp_signature_help = None;
+            self.send(AppCommand::StopKotlinLsp);
+        }
+        cx.notify();
+    }
+
+    pub fn save_kotlin_lsp_path(&mut self, cx: &mut Context<Self>) {
+        let trimmed = self.kotlin_lsp_path_input.trim();
+        self.settings.kotlin_lsp_path_override = if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        };
+        self.send(AppCommand::SaveSettings(self.settings.clone()));
+        self.status_message = "Saved Kotlin LSP executable path.".to_string();
+        cx.notify();
+    }
+
+    pub fn clear_kotlin_lsp_path(&mut self, cx: &mut Context<Self>) {
+        self.kotlin_lsp_path_input.clear();
+        self.settings.kotlin_lsp_path_override = None;
+        self.send(AppCommand::SaveSettings(self.settings.clone()));
+        self.status_message = "Reset Kotlin LSP path to auto-discovery.".to_string();
+        cx.notify();
+    }
+
+    pub fn sync_active_tab_change(&mut self) {
+        if let Some(tab) = self.editor.active_tab() {
+            let path = tab.path.clone();
+            let text = tab.content.clone();
+            self.send(AppCommand::LspDidChange { path, text });
+        }
+    }
+
+    pub fn request_lsp_completion(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab() {
+            let (line, character) = tab.cursor_lsp_position();
+            self.send(AppCommand::LspRequestCompletion {
+                path: tab.path.clone(),
+                line,
+                character,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn request_lsp_signature_help(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab() {
+            let (line, character) = tab.cursor_lsp_position();
+            self.send(AppCommand::LspRequestSignatureHelp {
+                path: tab.path.clone(),
+                line,
+                character,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn request_lsp_hover(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab() {
+            let (line, character) = tab.cursor_lsp_position();
+            self.send(AppCommand::LspRequestHover {
+                path: tab.path.clone(),
+                line,
+                character,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn request_lsp_definition(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab() {
+            let (line, character) = tab.cursor_lsp_position();
+            self.send(AppCommand::LspRequestDefinition {
+                path: tab.path.clone(),
+                line,
+                character,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn request_lsp_references(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab() {
+            let (line, character) = tab.cursor_lsp_position();
+            self.send(AppCommand::LspRequestReferences {
+                path: tab.path.clone(),
+                line,
+                character,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn request_lsp_organize_imports(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.editor.active_tab() {
+            self.send(AppCommand::LspOrganizeImports {
+                path: tab.path.clone(),
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn accept_selected_completion(&mut self, cx: &mut Context<Self>) {
+        if let Some(item) = self
+            .lsp_completions
+            .get(self.lsp_completion_selected)
+            .cloned()
+        {
+            if let Some(tab) = self.editor.active_tab_mut() {
+                tab.apply_completion_insert(&item.insert_text);
+            }
+            self.lsp_completion_open = false;
+            self.sync_active_tab_change();
+            cx.notify();
+        }
+    }
+
+    pub fn accept_completion_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.lsp_completions.len() {
+            self.lsp_completion_selected = index;
+            self.accept_selected_completion(cx);
+        }
+    }
+
+    pub fn dismiss_completion(&mut self, cx: &mut Context<Self>) {
+        self.lsp_completion_open = false;
+        self.lsp_hover = None;
+        self.lsp_signature_help = None;
+        cx.notify();
+    }
+
+    pub fn open_lsp_location(&mut self, loc: LspLocation, cx: &mut Context<Self>) {
+        self.open_project_file(loc.path, cx);
+        if let Some(tab) = self.editor.active_tab_mut() {
+            tab.set_cursor_lsp_position(loc.range.start.line, loc.range.start.character);
+        }
+        self.editor_scroll_line = loc.range.start.line.saturating_sub(5) as usize;
+        cx.notify();
+    }
+
+    pub fn dismiss_lsp_references(&mut self, cx: &mut Context<Self>) {
+        self.lsp_references.clear();
+        cx.notify();
+    }
+
+    pub fn total_lsp_diagnostics(&self) -> usize {
+        self.lsp_diagnostics.values().map(Vec::len).sum()
+    }
+
     pub fn select_editor_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.editor.tabs.len() {
             self.editor.active_index = Some(index);
@@ -583,17 +788,31 @@ impl DroidForgeApp {
     }
 
     pub fn save_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.editor.active_tab_mut() {
+        let saved_info = if let Some(tab) = self.editor.active_tab_mut() {
             match tab.save_to_disk() {
                 Ok(()) => {
                     self.status_message = format!("Saved {}", tab.display_title());
+                    Some((tab.path.clone(), tab.content.clone()))
                 }
                 Err(err) => {
                     self.last_error = Some(format!("Save failed: {err}"));
+                    None
                 }
             }
-            cx.notify();
+        } else {
+            None
+        };
+        if let Some((path, text)) = saved_info {
+            self.send(AppCommand::LspDidSave {
+                path: path.clone(),
+                text,
+            });
+            if is_gradle_file_name(&path) {
+                self.gradle_sync_stale = true;
+            }
+            self.send(AppCommand::LspRequestSemanticTokens { path });
         }
+        cx.notify();
     }
 
     pub fn undo_active_tab(&mut self, cx: &mut Context<Self>) {
@@ -620,8 +839,62 @@ impl DroidForgeApp {
         let shift = ks.modifiers.shift;
         let key = ks.key.as_str();
 
+        if self.lsp_completion_open {
+            match key {
+                "escape" => {
+                    self.lsp_completion_open = false;
+                    cx.notify();
+                    return;
+                }
+                "up" => {
+                    if !self.lsp_completions.is_empty() {
+                        self.lsp_completion_selected = self
+                            .lsp_completion_selected
+                            .checked_sub(1)
+                            .unwrap_or(self.lsp_completions.len() - 1);
+                        cx.notify();
+                    }
+                    return;
+                }
+                "down" => {
+                    if !self.lsp_completions.is_empty() {
+                        self.lsp_completion_selected =
+                            (self.lsp_completion_selected + 1) % self.lsp_completions.len();
+                        cx.notify();
+                    }
+                    return;
+                }
+                "enter" | "tab" => {
+                    self.accept_selected_completion(cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if key == "f12" {
+            if shift {
+                self.request_lsp_references(cx);
+            } else {
+                self.request_lsp_definition(cx);
+            }
+            return;
+        }
+
         if cmd {
             match key {
+                "space" => {
+                    self.request_lsp_completion(cx);
+                    return;
+                }
+                "o" if shift => {
+                    self.request_lsp_organize_imports(cx);
+                    return;
+                }
+                "h" if shift => {
+                    self.request_lsp_hover(cx);
+                    return;
+                }
                 "a" => {
                     if let Some(tab) = self.editor.active_tab_mut() {
                         tab.select_all();
@@ -712,6 +985,16 @@ impl DroidForgeApp {
             }
         }
         if handled {
+            if matches!(key, "backspace" | "delete" | "enter" | "tab")
+                || (!cmd && ks.key_char.as_deref().is_some_and(|c| !c.is_empty()))
+            {
+                self.sync_active_tab_change();
+                if ks.key_char.as_deref() == Some(".") {
+                    self.request_lsp_completion(cx);
+                } else if ks.key_char.as_deref() == Some("(") {
+                    self.request_lsp_signature_help(cx);
+                }
+            }
             cx.notify();
         }
     }
@@ -720,8 +1003,12 @@ impl DroidForgeApp {
         let Some(tab) = self.editor.tabs.get(index) else {
             return;
         };
+        let closed_path = tab.path.clone();
         if !tab.is_dirty {
             self.editor.close_tab(index);
+            self.lsp_diagnostics.remove(&closed_path);
+            self.lsp_semantic_tokens.remove(&closed_path);
+            self.send(AppCommand::LspDidClose { path: closed_path });
             cx.notify();
             return;
         }
@@ -738,7 +1025,11 @@ impl DroidForgeApp {
                 .await;
             if confirmed {
                 let _ = this.update(cx, |app, cx| {
-                    app.editor.close_tab(index);
+                    if let Some(removed) = app.editor.close_tab(index) {
+                        app.lsp_diagnostics.remove(&removed.path);
+                        app.lsp_semantic_tokens.remove(&removed.path);
+                        app.send(AppCommand::LspDidClose { path: removed.path });
+                    }
                     cx.notify();
                 });
             }
@@ -823,8 +1114,23 @@ impl DroidForgeApp {
     }
 
     pub fn select_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let changed = self.selected_project_id != Some(id);
         self.selected_project_id = Some(id);
         self.refresh_project_files();
+        if changed {
+            self.lsp_diagnostics.clear();
+            self.lsp_semantic_tokens.clear();
+            self.lsp_completion_open = false;
+            self.lsp_hover = None;
+            self.lsp_signature_help = None;
+            self.lsp_references.clear();
+            self.gradle_sync_stale = false;
+            self.send(AppCommand::LspCancelPending { path: None });
+            if self.settings.kotlin_lsp_enabled {
+                let root = self.active_project().map(|p| p.root_path.clone());
+                self.send(AppCommand::StartKotlinLsp { project_root: root });
+            }
+        }
         cx.notify();
     }
 
@@ -841,7 +1147,23 @@ impl DroidForgeApp {
             Ok(()) => {
                 self.active_section = NavSection::Inspector;
                 self.editor_scroll_line = 0;
+                self.lsp_completion_open = false;
+                self.lsp_hover = None;
+                self.lsp_signature_help = None;
                 self.status_message = format!("Opened {}", path.display());
+                if let Some(tab) = self.editor.active_tab() {
+                    let lang_id = tab.language.lsp_language_id().to_string();
+                    let content = tab.content.clone();
+                    let is_kotlin = tab.language == crate::editor::EditorLanguage::Kotlin;
+                    self.send(AppCommand::LspDidOpen {
+                        path: path.clone(),
+                        language_id: lang_id,
+                        text: content,
+                    });
+                    if is_kotlin {
+                        self.send(AppCommand::LspRequestSemanticTokens { path });
+                    }
+                }
             }
             Err(err) => {
                 self.last_error = Some(format!("Open file failed: {err}"));
@@ -1147,6 +1469,7 @@ impl DroidForgeApp {
             FormField::NewProjectPackage => Some(&mut self.new_proj_package),
             FormField::NewProjectParentDir => Some(&mut self.new_proj_parent_dir),
             FormField::CommandPaletteSearch => Some(&mut self.palette_query),
+            FormField::KotlinLspPath => Some(&mut self.kotlin_lsp_path_input),
         }
     }
 
@@ -1198,6 +1521,7 @@ impl DroidForgeApp {
                         FormField::NewProjectPackage => self.new_proj_package.clone(),
                         FormField::NewProjectParentDir => self.new_proj_parent_dir.clone(),
                         FormField::CommandPaletteSearch => self.palette_query.clone(),
+                        FormField::KotlinLspPath => self.kotlin_lsp_path_input.clone(),
                     };
                     if !text.is_empty() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -1233,6 +1557,9 @@ impl DroidForgeApp {
                 }
                 FormField::TerminalDefaultShell => {
                     self.save_terminal_shell_setting(cx);
+                }
+                FormField::KotlinLspPath => {
+                    self.save_kotlin_lsp_path(cx);
                 }
                 FormField::NewProjectName
                 | FormField::NewProjectPackage
@@ -1816,6 +2143,11 @@ impl DroidForgeApp {
                     };
                     self.terminal_shell_input =
                         settings.terminal_default_shell.clone().unwrap_or_default();
+                    self.kotlin_lsp_path_input = settings
+                        .kotlin_lsp_path_override
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
                     self.selected_ai_provider_id = settings.default_ai_provider_id;
                     self.settings = settings;
                     self.selected_project_id = projects.first().map(|p| p.id);
@@ -1832,6 +2164,12 @@ impl DroidForgeApp {
                     self.projects = projects;
                     self.recent_builds = recent_builds;
                     self.refresh_project_files();
+                    if self.settings.kotlin_lsp_enabled {
+                        let root = self.active_project().map(|p| p.root_path.clone());
+                        if root.is_some() {
+                            self.send(AppCommand::StartKotlinLsp { project_root: root });
+                        }
+                    }
                 }
                 AppEvent::DevicesUpdated { adb, devices } => {
                     self.status_message = if adb.is_mock {
@@ -2047,6 +2385,73 @@ impl DroidForgeApp {
                 AppEvent::ReadinessUpdated { readiness } => {
                     self.readiness = Some(readiness);
                 }
+                AppEvent::LspStatusChanged { status } => {
+                    self.status_message = status.short_label();
+                    self.lsp_status = status;
+                }
+                AppEvent::LspDiagnosticsUpdated { path, diagnostics } => {
+                    if diagnostics.is_empty() {
+                        self.lsp_diagnostics.remove(&path);
+                    } else {
+                        self.lsp_diagnostics.insert(path, diagnostics);
+                    }
+                }
+                AppEvent::LspCompletionReceived { path, items } => {
+                    if self.editor.active_tab().map(|t| &t.path) == Some(&path) {
+                        self.lsp_completions = items;
+                        self.lsp_completion_selected = 0;
+                        self.lsp_completion_open = !self.lsp_completions.is_empty();
+                    }
+                }
+                AppEvent::LspSignatureHelpReceived {
+                    path,
+                    signature_help,
+                } => {
+                    if self.editor.active_tab().map(|t| &t.path) == Some(&path) {
+                        self.lsp_signature_help = signature_help;
+                    }
+                }
+                AppEvent::LspHoverReceived { path, hover } => {
+                    if self.editor.active_tab().map(|t| &t.path) == Some(&path) {
+                        self.lsp_hover = hover;
+                    }
+                }
+                AppEvent::LspDefinitionReceived { path: _, locations } => {
+                    if let Some(loc) = locations.into_iter().next() {
+                        self.open_project_file(loc.path.clone(), cx);
+                        if let Some(tab) = self.editor.active_tab_mut() {
+                            tab.set_cursor_lsp_position(
+                                loc.range.start.line,
+                                loc.range.start.character,
+                            );
+                        }
+                        self.editor_scroll_line = loc.range.start.line.saturating_sub(5) as usize;
+                    } else {
+                        self.status_message = "No definition found.".to_string();
+                    }
+                }
+                AppEvent::LspReferencesReceived { path: _, locations } => {
+                    self.status_message = format!("Found {} reference(s).", locations.len());
+                    self.lsp_references = locations;
+                }
+                AppEvent::LspOrganizeImportsResult { path, edits } => {
+                    if let Some(tab) = self.editor.tabs.iter_mut().find(|t| t.path == path) {
+                        if edits.is_empty() {
+                            self.status_message = "Imports already organized.".to_string();
+                        } else {
+                            tab.apply_lsp_edits(edits);
+                            self.sync_active_tab_change();
+                            self.status_message = "Organized Kotlin imports.".to_string();
+                        }
+                    }
+                }
+                AppEvent::LspSemanticTokensReceived { path, tokens } => {
+                    self.lsp_semantic_tokens.insert(path, tokens);
+                }
+                AppEvent::GradleSyncStatusChanged { status } => {
+                    self.status_message = status.message.clone();
+                    self.gradle_sync_status = status;
+                }
                 AppEvent::OutputAppended { line } => {
                     if self.output_lines.len() >= MAX_OUTPUT_LINES {
                         self.output_lines.pop_front();
@@ -2082,4 +2487,20 @@ impl Drop for DroidForgeApp {
             core.send(AppCommand::Shutdown);
         }
     }
+}
+
+fn is_gradle_file_name(path: &std::path::Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    matches!(
+        name,
+        "settings.gradle"
+            | "settings.gradle.kts"
+            | "build.gradle"
+            | "build.gradle.kts"
+            | "gradle.properties"
+            | "libs.versions.toml"
+            | "gradle-wrapper.properties"
+    )
 }

@@ -18,19 +18,25 @@ use droidforge_build::{BuildEngine, GradleBuildEngine, parse_gradle_diagnostic};
 use droidforge_devices::DeviceManager;
 use droidforge_domain::{
     AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand, AppEvent, AppSettings,
-    BuildStatus, BuildTarget, OutputLogLine, OutputSeverity, SystemReadiness,
+    BuildStatus, BuildTarget, GradleSyncPhase, GradleSyncStatus, LspServerStatus, OutputLogLine,
+    OutputSeverity, SystemReadiness,
 };
 use droidforge_logcat::{BoundedLogBuffer, export_entries, parse_threadtime_line};
+use droidforge_lsp::{
+    LspClient, LspNotification, discover_kotlin_lsp_executable, is_gradle_config_file,
+};
 use droidforge_persistence::{Database, OsKeyringSecretStore, SecretStore};
 use droidforge_process::terminal::PtyTerminalSession;
-use droidforge_process::{ProcessRunner, ProcessStreamLine, StreamKind, TokioProcessRunner};
-use droidforge_projects::ProjectManager;
+use droidforge_process::{
+    ProcessRunner, ProcessSpec, ProcessStreamLine, StreamKind, TokioProcessRunner,
+};
+use droidforge_projects::{ProjectManager, inspect_gradle_project};
 use droidforge_sdk::SdkManager;
 use droidforge_streaming::{ScrcpyManager, ScreenStreamer, discover_scrcpy_executable};
 use droidforge_util::AppPaths;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 const COMMAND_CHANNEL_CAPACITY: usize = 64;
@@ -109,6 +115,9 @@ struct AppCore {
     logcat_paused: bool,
     logcat_buffer: BoundedLogBuffer,
     database_ready: bool,
+    active_lsp: Option<Arc<LspClient>>,
+    active_lsp_root: Option<PathBuf>,
+    active_sync_cancel: Option<CancellationToken>,
 }
 
 impl AppCore {
@@ -193,6 +202,9 @@ impl AppCore {
             logcat_paused: false,
             logcat_buffer,
             database_ready,
+            active_lsp: None,
+            active_lsp_root: None,
+            active_sync_cancel: None,
         }
     }
 
@@ -368,6 +380,114 @@ impl AppCore {
                         settings: self.settings.clone(),
                     })
                     .await;
+                }
+                AppCommand::StartKotlinLsp { project_root } => {
+                    self.handle_start_kotlin_lsp(project_root).await;
+                }
+                AppCommand::StopKotlinLsp => {
+                    self.handle_stop_kotlin_lsp().await;
+                }
+                AppCommand::RestartKotlinLsp => {
+                    let root = self.active_lsp_root.clone();
+                    self.handle_stop_kotlin_lsp().await;
+                    self.handle_start_kotlin_lsp(root).await;
+                }
+                AppCommand::LspDidOpen {
+                    path,
+                    language_id,
+                    text,
+                } => {
+                    if let Some(lsp) = &self.active_lsp
+                        && let Err(err) = lsp.did_open(&path, &language_id, &text).await
+                    {
+                        warn!(error = %err, "LSP didOpen failed");
+                    }
+                }
+                AppCommand::LspDidChange { path, text } => {
+                    if let Some(lsp) = &self.active_lsp
+                        && let Err(err) = lsp.did_change(&path, &text).await
+                    {
+                        warn!(error = %err, "LSP didChange failed");
+                    }
+                }
+                AppCommand::LspDidSave { path, text } => {
+                    if let Some(lsp) = &self.active_lsp {
+                        if let Err(err) = lsp.did_save(&path, &text).await {
+                            warn!(error = %err, "LSP didSave failed");
+                        }
+                        if is_gradle_config_file(&path) {
+                            let _ = lsp
+                                .notify_watched_files_changed(std::slice::from_ref(&path))
+                                .await;
+                            self.log(
+                                "gradle",
+                                OutputSeverity::Info,
+                                format!(
+                                    "Detected Gradle configuration change in {}; notified Kotlin LSP.",
+                                    path.file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("build file")
+                                ),
+                            )
+                            .await;
+                        }
+                    }
+                }
+                AppCommand::LspDidClose { path } => {
+                    if let Some(lsp) = &self.active_lsp
+                        && let Err(err) = lsp.did_close(&path).await
+                    {
+                        warn!(error = %err, "LSP didClose failed");
+                    }
+                }
+                AppCommand::LspRequestCompletion {
+                    path,
+                    line,
+                    character,
+                } => {
+                    self.spawn_lsp_completion(path, line, character);
+                }
+                AppCommand::LspRequestSignatureHelp {
+                    path,
+                    line,
+                    character,
+                } => {
+                    self.spawn_lsp_signature_help(path, line, character);
+                }
+                AppCommand::LspRequestHover {
+                    path,
+                    line,
+                    character,
+                } => {
+                    self.spawn_lsp_hover(path, line, character);
+                }
+                AppCommand::LspRequestDefinition {
+                    path,
+                    line,
+                    character,
+                } => {
+                    self.spawn_lsp_definition(path, line, character);
+                }
+                AppCommand::LspRequestReferences {
+                    path,
+                    line,
+                    character,
+                } => {
+                    self.spawn_lsp_references(path, line, character);
+                }
+                AppCommand::LspOrganizeImports { path } => {
+                    self.spawn_lsp_organize_imports(path);
+                }
+                AppCommand::LspRequestSemanticTokens { path } => {
+                    self.spawn_lsp_semantic_tokens(path);
+                }
+                AppCommand::LspCancelPending { path } => {
+                    if let Some(lsp) = &self.active_lsp {
+                        lsp.cancel_pending(path.as_deref()).await;
+                    }
+                }
+                AppCommand::SyncGradleProject { project_id } => {
+                    self.handle_sync_gradle_project(project_id).await;
                 }
                 AppCommand::ClearOutput => {
                     self.log("core", OutputSeverity::Info, "Output log cleared.")
@@ -1685,5 +1805,481 @@ impl AppCore {
                     .await;
             }
         }
+    }
+    async fn handle_start_kotlin_lsp(&mut self, project_root: Option<PathBuf>) {
+        if !self.settings.kotlin_lsp_enabled {
+            self.emit(AppEvent::LspStatusChanged {
+                status: LspServerStatus::Stopped,
+            })
+            .await;
+            return;
+        }
+
+        // Cleanly stop any existing server when switching roots or restarting.
+        if self.active_lsp.is_some() {
+            self.handle_stop_kotlin_lsp().await;
+        }
+
+        let Some(executable) =
+            discover_kotlin_lsp_executable(self.settings.kotlin_lsp_path_override.as_deref())
+        else {
+            let msg = "Kotlin LSP executable not found. Install JetBrains kotlin-lsp (https://github.com/Kotlin/kotlin-lsp) or set its path in Settings → Editor. Falling back to lightweight syntax highlighting.".to_string();
+            self.log("lsp", OutputSeverity::Warn, &msg).await;
+            self.emit(AppEvent::LspStatusChanged {
+                status: LspServerStatus::Error { message: msg },
+            })
+            .await;
+            return;
+        };
+
+        self.emit(AppEvent::LspStatusChanged {
+            status: LspServerStatus::Starting,
+        })
+        .await;
+        self.log(
+            "lsp",
+            OutputSeverity::Info,
+            format!("Starting Kotlin LSP ({})...", executable.display()),
+        )
+        .await;
+
+        let (notify_tx, mut notify_rx) = mpsc::channel::<LspNotification>(128);
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            while let Some(notif) = notify_rx.recv().await {
+                match notif {
+                    LspNotification::Status(status) => {
+                        let _ = evt_tx.send(AppEvent::LspStatusChanged { status }).await;
+                    }
+                    LspNotification::Diagnostics { path, diagnostics } => {
+                        let _ = evt_tx
+                            .send(AppEvent::LspDiagnosticsUpdated { path, diagnostics })
+                            .await;
+                    }
+                    LspNotification::LogMessage { level, message } => {
+                        let sev = match level.as_str() {
+                            "error" => OutputSeverity::Error,
+                            "warn" => OutputSeverity::Warn,
+                            _ => OutputSeverity::Info,
+                        };
+                        let _ = evt_tx
+                            .send(AppEvent::OutputAppended {
+                                line: OutputLogLine {
+                                    timestamp: Utc::now(),
+                                    source: "kotlin-lsp".to_string(),
+                                    severity: sev,
+                                    message,
+                                },
+                            })
+                            .await;
+                    }
+                    LspNotification::ShowMessage { level, message } => {
+                        let sev = match level.as_str() {
+                            "error" => OutputSeverity::Error,
+                            "warn" => OutputSeverity::Warn,
+                            _ => OutputSeverity::Info,
+                        };
+                        let _ = evt_tx
+                            .send(AppEvent::OutputAppended {
+                                line: OutputLogLine {
+                                    timestamp: Utc::now(),
+                                    source: "kotlin-lsp".to_string(),
+                                    severity: sev,
+                                    message,
+                                },
+                            })
+                            .await;
+                    }
+                    LspNotification::Exited { reason } => {
+                        let _ = evt_tx
+                            .send(AppEvent::LspStatusChanged {
+                                status: LspServerStatus::Error {
+                                    message: format!("Kotlin LSP exited ({reason}). Click Restart LSP to recover."),
+                                },
+                            })
+                            .await;
+                    }
+                }
+            }
+        });
+
+        let java_home = self.settings.jdk_path_override.as_deref();
+        match LspClient::spawn_stdio(&executable, project_root.clone(), java_home, notify_tx).await
+        {
+            Ok(client) => {
+                let status = client.ready_status();
+                self.active_lsp = Some(Arc::new(client));
+                self.active_lsp_root = project_root;
+                self.log(
+                    "lsp",
+                    OutputSeverity::Success,
+                    "Kotlin Language Server ready (Android Gradle Plugin import is experimental).",
+                )
+                .await;
+                self.emit(AppEvent::LspStatusChanged { status }).await;
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                self.log("lsp", OutputSeverity::Error, &msg).await;
+                self.emit(AppEvent::LspStatusChanged {
+                    status: LspServerStatus::Error { message: msg },
+                })
+                .await;
+            }
+        }
+    }
+
+    async fn handle_stop_kotlin_lsp(&mut self) {
+        if let Some(lsp) = self.active_lsp.take() {
+            lsp.shutdown().await;
+            self.log(
+                "lsp",
+                OutputSeverity::Info,
+                "Stopped Kotlin Language Server.",
+            )
+            .await;
+        }
+        self.active_lsp_root = None;
+        self.emit(AppEvent::LspStatusChanged {
+            status: LspServerStatus::Stopped,
+        })
+        .await;
+    }
+
+    fn spawn_lsp_completion(&self, path: PathBuf, line: u32, character: u32) {
+        let Some(lsp) = self.active_lsp.clone() else {
+            return;
+        };
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            match lsp.completion(&path, line, character).await {
+                Ok(items) => {
+                    let _ = evt_tx
+                        .send(AppEvent::LspCompletionReceived { path, items })
+                        .await;
+                }
+                Err(err) => debug!(error = %err, "LSP completion failed"),
+            }
+        });
+    }
+
+    fn spawn_lsp_signature_help(&self, path: PathBuf, line: u32, character: u32) {
+        let Some(lsp) = self.active_lsp.clone() else {
+            return;
+        };
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            match lsp.signature_help(&path, line, character).await {
+                Ok(signature_help) => {
+                    let _ = evt_tx
+                        .send(AppEvent::LspSignatureHelpReceived {
+                            path,
+                            signature_help,
+                        })
+                        .await;
+                }
+                Err(err) => debug!(error = %err, "LSP signatureHelp failed"),
+            }
+        });
+    }
+
+    fn spawn_lsp_hover(&self, path: PathBuf, line: u32, character: u32) {
+        let Some(lsp) = self.active_lsp.clone() else {
+            return;
+        };
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            match lsp.hover(&path, line, character).await {
+                Ok(hover) => {
+                    let _ = evt_tx
+                        .send(AppEvent::LspHoverReceived { path, hover })
+                        .await;
+                }
+                Err(err) => debug!(error = %err, "LSP hover failed"),
+            }
+        });
+    }
+
+    fn spawn_lsp_definition(&self, path: PathBuf, line: u32, character: u32) {
+        let Some(lsp) = self.active_lsp.clone() else {
+            return;
+        };
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            match lsp.definition(&path, line, character).await {
+                Ok(locations) => {
+                    let _ = evt_tx
+                        .send(AppEvent::LspDefinitionReceived { path, locations })
+                        .await;
+                }
+                Err(err) => debug!(error = %err, "LSP definition failed"),
+            }
+        });
+    }
+
+    fn spawn_lsp_references(&self, path: PathBuf, line: u32, character: u32) {
+        let Some(lsp) = self.active_lsp.clone() else {
+            return;
+        };
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            match lsp.references(&path, line, character).await {
+                Ok(locations) => {
+                    let _ = evt_tx
+                        .send(AppEvent::LspReferencesReceived { path, locations })
+                        .await;
+                }
+                Err(err) => debug!(error = %err, "LSP references failed"),
+            }
+        });
+    }
+
+    fn spawn_lsp_organize_imports(&self, path: PathBuf) {
+        let Some(lsp) = self.active_lsp.clone() else {
+            return;
+        };
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            match lsp.organize_imports(&path).await {
+                Ok(edits) => {
+                    let _ = evt_tx
+                        .send(AppEvent::LspOrganizeImportsResult { path, edits })
+                        .await;
+                }
+                Err(err) => debug!(error = %err, "LSP organizeImports failed"),
+            }
+        });
+    }
+
+    fn spawn_lsp_semantic_tokens(&self, path: PathBuf) {
+        let Some(lsp) = self.active_lsp.clone() else {
+            return;
+        };
+        if !lsp.supports_semantic_tokens() {
+            return;
+        }
+        let evt_tx = self.evt_tx.clone();
+        tokio::spawn(async move {
+            match lsp.semantic_tokens_full(&path).await {
+                Ok(tokens) => {
+                    let _ = evt_tx
+                        .send(AppEvent::LspSemanticTokensReceived { path, tokens })
+                        .await;
+                }
+                Err(err) => debug!(error = %err, "LSP semanticTokens failed"),
+            }
+        });
+    }
+
+    async fn handle_sync_gradle_project(&mut self, project_id: Uuid) {
+        let Some(project) = self.project_manager.get_by_id(project_id) else {
+            self.emit(AppEvent::Error {
+                context: "gradle-sync".to_string(),
+                message: "Selected project could not be found.".to_string(),
+            })
+            .await;
+            return;
+        };
+
+        if let Some(prev) = self.active_sync_cancel.take() {
+            prev.cancel();
+        }
+        let cancel = CancellationToken::new();
+        self.active_sync_cancel = Some(cancel.clone());
+
+        let mut status = GradleSyncStatus {
+            phase: GradleSyncPhase::Inspecting,
+            project_id: Some(project.id),
+            project_name: Some(project.name.clone()),
+            message: "Inspecting Gradle project structure...".to_string(),
+            ..Default::default()
+        };
+        self.emit(AppEvent::GradleSyncStatusChanged {
+            status: status.clone(),
+        })
+        .await;
+
+        let inspection = match inspect_gradle_project(&project.root_path) {
+            Ok(insp) => insp,
+            Err(err) => {
+                status.phase = GradleSyncPhase::Failed;
+                status.message = "Gradle inspection failed".to_string();
+                status.error = Some(err.to_string());
+                self.emit(AppEvent::GradleSyncStatusChanged { status })
+                    .await;
+                return;
+            }
+        };
+
+        status.agp_version = inspection.agp_version.clone();
+        status.kotlin_version = inspection.kotlin_version.clone();
+        status.gradle_version = inspection.gradle_version.clone();
+        status.modules = inspection.modules.clone();
+        status.android_app_modules = inspection.android_app_modules.clone();
+        status.uses_version_catalog = inspection.version_catalog_path.is_some();
+
+        if inspection.settings_file.is_none() || inspection.root_build_file.is_none() {
+            status.warnings.push(
+                "Missing settings.gradle(.kts) or root build.gradle(.kts); project may not be a standard Gradle root."
+                    .to_string(),
+            );
+        }
+        if inspection.android_app_modules.is_empty() {
+            status.warnings.push(
+                "No Android application module (com.android.application) detected in included modules."
+                    .to_string(),
+            );
+        }
+
+        // Notify Kotlin LSP of changed build files (experimental AGP import).
+        status.phase = GradleSyncPhase::ImportingLsp;
+        status.message = "Triggering Kotlin LSP workspace refresh...".to_string();
+        self.emit(AppEvent::GradleSyncStatusChanged {
+            status: status.clone(),
+        })
+        .await;
+
+        if let Some(lsp) = &self.active_lsp {
+            let mut watched = Vec::new();
+            if let Some(s) = &inspection.settings_file {
+                watched.push(s.clone());
+            }
+            if let Some(b) = &inspection.root_build_file {
+                watched.push(b.clone());
+            }
+            if let Some(c) = &inspection.version_catalog_path {
+                watched.push(c.clone());
+            }
+            if let Some(w) = &inspection.wrapper_properties {
+                watched.push(w.clone());
+            }
+            if !watched.is_empty() {
+                let _ = lsp.notify_watched_files_changed(&watched).await;
+                status.lsp_import_active = true;
+            }
+            status.warnings.push(
+                "JetBrains Kotlin LSP Android Gradle Plugin import is experimental; verify R-class and variant resolution on complex projects."
+                    .to_string(),
+            );
+        } else {
+            status.warnings.push(
+                "Kotlin LSP is not running; Gradle metadata was inspected without live IDE symbol import."
+                    .to_string(),
+            );
+        }
+
+        // Validate JDK & Gradle Wrapper before running dependency resolution.
+        if !inspection.has_wrapper {
+            status.phase = GradleSyncPhase::Failed;
+            status.message = "Gradle Wrapper missing".to_string();
+            status.error = Some(
+                "No gradlew / gradlew.bat found at project root. Run `gradle wrapper` or add the Gradle Wrapper to enable dependency resolution."
+                    .to_string(),
+            );
+            self.log(
+                "gradle",
+                OutputSeverity::Error,
+                status.error.clone().unwrap_or_default(),
+            )
+            .await;
+            self.emit(AppEvent::GradleSyncStatusChanged { status })
+                .await;
+            return;
+        }
+
+        let Some(wrapper) = project.gradle_wrapper_path.clone() else {
+            return;
+        };
+
+        status.phase = GradleSyncPhase::ResolvingDependencies;
+        status.message = "Resolving Android Gradle dependencies...".to_string();
+        self.emit(AppEvent::GradleSyncStatusChanged {
+            status: status.clone(),
+        })
+        .await;
+
+        let app_mod = inspection
+            .android_app_modules
+            .first()
+            .filter(|m| {
+                !m.trim().is_empty()
+                    && !m.trim().starts_with('-')
+                    && m.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+            })
+            .cloned()
+            .unwrap_or_else(|| ":app".to_string());
+        let dep_task = format!("{app_mod}:dependencies");
+        let spec = ProcessSpec::new(wrapper)
+            .working_dir(&project.root_path)
+            .arg(dep_task)
+            .arg("--configuration")
+            .arg("debugCompileClasspath")
+            .arg("--console=plain")
+            .timeout(Some(Duration::from_secs(180)));
+
+        let runner = Arc::clone(&self.process_runner);
+        let evt_tx = self.evt_tx.clone();
+        let (line_tx, mut line_rx) = mpsc::channel::<ProcessStreamLine>(256);
+        let evt_tx_stream = evt_tx.clone();
+        tokio::spawn(async move {
+            while let Some(item) = line_rx.recv().await {
+                let sev = match item.kind {
+                    StreamKind::Stderr => OutputSeverity::Warn,
+                    StreamKind::Stdout => OutputSeverity::Info,
+                };
+                let _ = evt_tx_stream
+                    .send(AppEvent::OutputAppended {
+                        line: OutputLogLine {
+                            timestamp: Utc::now(),
+                            source: "gradle-sync".to_string(),
+                            severity: sev,
+                            message: item.line,
+                        },
+                    })
+                    .await;
+            }
+        });
+
+        tokio::spawn(async move {
+            match runner.run_streaming(spec, line_tx, cancel).await {
+                Ok(output) if output.success => {
+                    status.phase = GradleSyncPhase::Succeeded;
+                    status.synced_at = Some(Utc::now());
+                    status.message = if status.lsp_import_active {
+                        "Dependencies resolved & Kotlin LSP notified (experimental AGP import)"
+                            .to_string()
+                    } else {
+                        "Gradle metadata & dependencies resolved (LSP offline)".to_string()
+                    };
+                }
+                Ok(output) => {
+                    let detail = output
+                        .stderr
+                        .lines()
+                        .chain(output.stdout.lines())
+                        .find(|l| {
+                            l.contains("FAILURE:")
+                                || l.contains("Could not resolve")
+                                || l.contains("error:")
+                        })
+                        .map(|l| l.trim().to_string())
+                        .unwrap_or_else(|| {
+                            format!("Gradle exited with code {:?}", output.exit_code)
+                        });
+                    status.phase = GradleSyncPhase::Failed;
+                    status.message = "Dependency resolution failed".to_string();
+                    status.error = Some(detail);
+                }
+                Err(err) => {
+                    status.phase = GradleSyncPhase::Failed;
+                    status.message = "Gradle sync interrupted".to_string();
+                    status.error = Some(err.to_string());
+                }
+            }
+            let _ = evt_tx
+                .send(AppEvent::GradleSyncStatusChanged { status })
+                .await;
+        });
     }
 }

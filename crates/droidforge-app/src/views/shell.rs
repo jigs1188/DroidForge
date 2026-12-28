@@ -1043,6 +1043,41 @@ fn render_right_panel(
                                 |t, cx| t.run_unit_tests(cx),
                             ))
                             .into_any_element(),
+                        crate::components::ide_btn(
+                            "rp-sync-gradle",
+                            if app.gradle_sync_stale {
+                                "Sync Project with Gradle *"
+                            } else {
+                                "Sync Project with Gradle"
+                            },
+                            p,
+                            cx,
+                            |t, cx| t.sync_gradle_project(cx),
+                        )
+                        .into_any_element(),
+                        kv_row(
+                            "Sync",
+                            app.gradle_sync_status.phase.label(),
+                            match app.gradle_sync_status.phase {
+                                droidforge_domain::GradleSyncPhase::Succeeded => p.android,
+                                droidforge_domain::GradleSyncPhase::Failed => p.danger,
+                                droidforge_domain::GradleSyncPhase::Idle => p.text_muted,
+                                _ => p.warning,
+                            },
+                            p,
+                        )
+                        .into_any_element(),
+                        kv_row(
+                            "Kotlin LSP",
+                            app.lsp_status.short_label(),
+                            if app.lsp_status.is_ready() {
+                                p.android
+                            } else {
+                                p.text_secondary
+                            },
+                            p,
+                        )
+                        .into_any_element(),
                         kv_row("Variant", app.selected_build_target.label(), p.accent, p)
                             .into_any_element(),
                         kv_row(
@@ -1362,7 +1397,10 @@ fn render_bottom_dock(
                         ))
                         .child(dock_tab(
                             "dock-prob",
-                            format!("Problems ({})", app.build_diagnostics.len()),
+                            format!(
+                                "Problems ({})",
+                                app.build_diagnostics.len() + app.total_lsp_diagnostics()
+                            ),
                             tab == BottomTab::Problems,
                             p,
                             cx,
@@ -1615,6 +1653,8 @@ fn render_statusbar(app: &DroidForgeApp, p: Palette) -> impl IntoElement {
                 .flex()
                 .flex_row()
                 .gap_3()
+                .child(app.lsp_status.short_label())
+                .child(format!("Gradle: {}", app.gradle_sync_status.phase.label()))
                 .child(editor_info)
                 .child(adb_label)
                 .child(format!("Devices: {}", app.devices.len()))

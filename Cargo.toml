@@ -13,6 +13,7 @@ members = [
     "crates/droidforge-logcat",
     "crates/droidforge-streaming",
     "crates/droidforge-ai",
+    "crates/droidforge-lsp",
     "crates/droidforge-core",
     "crates/droidforge-app",
 ]
@@ -37,6 +38,7 @@ droidforge-sdk = { path = "crates/droidforge-sdk" }
 droidforge-logcat = { path = "crates/droidforge-logcat" }
 droidforge-streaming = { path = "crates/droidforge-streaming" }
 droidforge-ai = { path = "crates/droidforge-ai" }
+droidforge-lsp = { path = "crates/droidforge-lsp" }
 droidforge-core = { path = "crates/droidforge-core" }
 
 # UI — Upstream Zed GPUI (https://github.com/zed-industries/gpui)

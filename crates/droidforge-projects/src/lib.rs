@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use droidforge_domain::{NewProjectRequest, Project, ProjectLanguage};
+use droidforge_domain::{GradleProjectInspection, NewProjectRequest, Project, ProjectLanguage};
 use droidforge_persistence::{Database, PersistenceError};
 use thiserror::Error;
 use uuid::Uuid;
@@ -335,6 +335,154 @@ fn extract_u32(line: &str) -> Option<u32> {
         .and_then(|tok| tok.parse::<u32>().ok())
 }
 
+/// Inspect Gradle root files, wrapper, version catalog, and Android application modules
+/// ahead of a Gradle project sync or Kotlin LSP import.
+pub fn inspect_gradle_project(root: &Path) -> Result<GradleProjectInspection, ProjectError> {
+    if !root.exists() {
+        return Err(ProjectError::NotFound(root.to_path_buf()));
+    }
+    if !root.is_dir() {
+        return Err(ProjectError::NotDirectory(root.to_path_buf()));
+    }
+
+    let settings_file = ["settings.gradle.kts", "settings.gradle"]
+        .into_iter()
+        .map(|name| root.join(name))
+        .find(|path| path.is_file());
+    let root_build_file = ["build.gradle.kts", "build.gradle"]
+        .into_iter()
+        .map(|name| root.join(name))
+        .find(|path| path.is_file());
+    let wrapper_properties =
+        Some(root.join("gradle/wrapper/gradle-wrapper.properties")).filter(|path| path.is_file());
+    let gradle_version = wrapper_properties
+        .as_deref()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|content| parse_gradle_wrapper_version(&content));
+
+    let version_catalog_path =
+        Some(root.join("gradle/libs.versions.toml")).filter(|path| path.is_file());
+    let (mut agp_version, mut kotlin_version) = version_catalog_path
+        .as_deref()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|content| parse_version_catalog_versions(&content))
+        .unwrap_or((None, None));
+
+    if let Some(build_path) = &root_build_file
+        && let Ok(content) = std::fs::read_to_string(build_path)
+    {
+        if agp_version.is_none() {
+            agp_version = parse_plugin_version(&content, "com.android.application");
+        }
+        if kotlin_version.is_none() {
+            kotlin_version = parse_plugin_version(&content, "org.jetbrains.kotlin.android");
+        }
+    }
+
+    let modules = parse_settings_modules(root);
+    let mut android_app_modules = Vec::new();
+    for module in &modules {
+        let rel = module.trim_start_matches(':').replace(':', "/");
+        if rel.is_empty() {
+            continue;
+        }
+        let mod_dir = root.join(rel);
+        for build_name in ["build.gradle.kts", "build.gradle"] {
+            let mod_build = mod_dir.join(build_name);
+            if let Ok(content) = std::fs::read_to_string(&mod_build)
+                && (content.contains("com.android.application")
+                    || content.contains("androidApplication")
+                    || content.contains("libs.plugins.android.application"))
+            {
+                android_app_modules.push(module.clone());
+                break;
+            }
+        }
+    }
+
+    let has_wrapper = find_gradle_wrapper(root).is_some();
+
+    Ok(GradleProjectInspection {
+        root_path: root.to_path_buf(),
+        settings_file,
+        root_build_file,
+        wrapper_properties,
+        gradle_version,
+        version_catalog_path,
+        modules,
+        android_app_modules,
+        agp_version,
+        kotlin_version,
+        has_wrapper,
+    })
+}
+
+/// Parse the Gradle distribution version from `gradle-wrapper.properties`.
+pub fn parse_gradle_wrapper_version(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(url) = trimmed.strip_prefix("distributionUrl=")
+            && let Some(idx) = url.find("gradle-")
+        {
+            let rest = &url[idx + "gradle-".len()..];
+            let ver: String = rest
+                .chars()
+                .take_while(|c| {
+                    c.is_ascii_digit() || *c == '.' || *c == '-' || c.is_ascii_alphabetic()
+                })
+                .collect();
+            let cleaned = ver
+                .trim_end_matches(".zip")
+                .trim_end_matches("-bin")
+                .trim_end_matches("-all")
+                .trim_end_matches("-src")
+                .to_string();
+            if !cleaned.is_empty() {
+                return Some(cleaned);
+            }
+        }
+    }
+    None
+}
+
+/// Extract AGP and Kotlin versions from a Gradle version catalog (`libs.versions.toml`).
+pub fn parse_version_catalog_versions(content: &str) -> (Option<String>, Option<String>) {
+    let mut agp = None;
+    let mut kotlin = None;
+    let mut in_versions = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_versions = trimmed == "[versions]";
+            continue;
+        }
+        if !in_versions || trimmed.starts_with('#') || trimmed.is_empty() {
+            continue;
+        }
+        if let Some((key, val)) = trimmed.split_once('=') {
+            let k = key.trim();
+            if agp.is_none() && (k == "agp" || k == "androidGradlePlugin") {
+                agp = extract_quoted_value(val);
+            } else if kotlin.is_none() && (k == "kotlin" || k == "kgp") {
+                kotlin = extract_quoted_value(val);
+            }
+        }
+    }
+    (agp, kotlin)
+}
+
+fn parse_plugin_version(content: &str, plugin_id: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains(plugin_id)
+            && let Some(idx) = trimmed.find("version")
+        {
+            return extract_quoted_value(&trimmed[idx..]);
+        }
+    }
+    None
+}
+
 /// Persistent manager for registered Android projects.
 #[derive(Debug, Clone)]
 pub struct ProjectManager {
@@ -499,5 +647,42 @@ mod tests {
             create_android_project(&bad_pkg),
             Err(ProjectError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn parses_wrapper_and_version_catalog_metadata() {
+        let wrapper =
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-bin.zip\n";
+        assert_eq!(
+            parse_gradle_wrapper_version(wrapper).as_deref(),
+            Some("8.11.1")
+        );
+
+        let catalog = "[versions]\nagp = \"8.7.3\"\nkotlin = \"2.0.21\"\n\n[plugins]\n";
+        let (agp, kt) = parse_version_catalog_versions(catalog);
+        assert_eq!(agp.as_deref(), Some("8.7.3"));
+        assert_eq!(kt.as_deref(), Some("2.0.21"));
+    }
+
+    #[test]
+    fn inspects_gradle_project_with_app_module() {
+        let tmp = std::env::temp_dir().join(format!("droidforge_gsync_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let req = NewProjectRequest {
+            parent_dir: tmp.clone(),
+            name: "SyncSample".to_string(),
+            package_name: "com.example.syncsample".to_string(),
+            min_sdk: 24,
+            target_sdk: 35,
+            use_kotlin: true,
+        };
+        let proj = create_android_project(&req).expect("create sample");
+        let insp = inspect_gradle_project(&proj.root_path).expect("inspect gradle");
+        assert!(insp.settings_file.is_some());
+        assert!(insp.root_build_file.is_some());
+        assert_eq!(insp.android_app_modules, vec![":app".to_string()]);
+        assert_eq!(insp.agp_version.as_deref(), Some("8.7.3"));
+        assert_eq!(insp.kotlin_version.as_deref(), Some("2.0.21"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

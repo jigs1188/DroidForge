@@ -1259,6 +1259,7 @@ dependencies = [
  "droidforge-devices",
  "droidforge-domain",
  "droidforge-logcat",
+ "droidforge-lsp",
  "droidforge-persistence",
  "droidforge-process",
  "droidforge-projects",
@@ -1300,6 +1301,18 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "droidforge-domain",
+]
+
+[[package]]
+name = "droidforge-lsp"
+version = "0.1.0"
+dependencies = [
+ "droidforge-domain",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
