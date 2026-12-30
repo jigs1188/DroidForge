@@ -12,23 +12,23 @@ All runtime numbers below were directly measured on the final release Windows bu
 
 | Metric | Measured Result | Notes & Methodology |
 |---|---|---|
-| **Portable Executable Size** | **22.62 MiB** (`23.72 MB` / `23,718,400 bytes`) | Single PE32+ x86-64 GUI binary (`lto = "thin"`, `strip = "symbols"`), including bundled **Manrope** + **JetBrains Mono** fonts, SQLite, Kotlin LSP JSON-RPC client, and GPUI 0.3 |
-| **Time to First Visible Window** | **699.8 ms median** (`689.9 ms mean`) | Measured with [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1) across 5 runs after 1 warm-up (`589.1`, `736.7`, `732.7`, `699.8`, `691.1 ms`) |
-| **Idle Working Set (RAM)** | **61.71–62.54 MiB** (IDE `--ide` / Welcome) | Windows `Process.WorkingSet64` sampled ~1.2 s after launch |
-| **Idle Private Memory** | **30.66–31.25 MiB** (IDE `--ide` / Welcome) | Windows `Process.PrivateMemorySize64` sampled ~1.2 s after launch |
-| **Safety & Code Quality** | **`0` `unsafe` blocks** · **50/50 unit tests** | Workspace-enforced `unsafe_code = "forbid"`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo fmt` clean |
+| **Portable Executable Size** | **22.78 MiB** (`23.89 MB` / `23,889,408 bytes`) | Single PE32+ x86-64 GUI binary (`lto = "thin"`, `strip = "symbols"`), including bundled **Manrope** + **JetBrains Mono** fonts, SQLite, Kotlin LSP JSON-RPC client, and GPUI 0.3 |
+| **Time to First Visible Window** | **694.8 ms median** (`728.7 ms mean`) | Measured with [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1) across 5 runs after 1 warm-up (`694.8`, `870.3`, `672.3`, `686.7`, `719.2 ms`) |
+| **Idle Working Set (RAM)** | **63.78–64.53 MiB** (IDE `--ide` / Welcome) | Windows `Process.WorkingSet64` sampled ~1.4 s after launch |
+| **Idle Private Memory** | **30.84–31.42 MiB** (IDE `--ide` / Welcome) | Windows `Process.PrivateMemorySize64` sampled ~1.4 s after launch |
+| **Safety & Code Quality** | **`0` `unsafe` blocks** · **60/60 unit tests** | Workspace-enforced `unsafe_code = "forbid"`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo fmt` clean |
 | **Modular Architecture** | **15 Cargo crates** | Clean separation across domain, persistence, ADB/devices, build, Kotlin LSP, logcat, streaming, SDK, AI, and GPUI presentation |
 
 ### Real Side-by-Side Comparison (Measured on the Same Windows Machine)
 
 | Tooling | Type | Measured On-Disk Size | Relative to DroidForge |
 |---|---|---:|---|
-| **DroidForge (`droidforge.exe`)** | Full GPU-rendered Rust + GPUI Android IDE | **22.62 MiB** (`23,718,400 bytes`) | **1× baseline** |
-| **Android Studio (`studio64.exe` install)** | Full JetBrains/JVM IDE (`D:\Program Files (x86)\Android`, v`251.26094.121.0-AI`) | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes` across `2,819` files) | **DroidForge is `138.7×` smaller on disk** |
-| **Google `platform-tools` folder** | Official Android CLI tools directory | **17.05 MiB** (`17,876,259 bytes`) | DroidForge is only **+5.57 MiB** larger for a full IDE |
-| **Google `adb.exe` standalone binary** | Single CLI binary (`v1.0.41 / 37.0.3`) | **8.26 MiB** (`8,659,608 bytes`) | Full DroidForge IDE is **`2.74×` the size of `adb.exe`** |
+| **DroidForge (`droidforge.exe`)** | Full GPU-rendered Rust + GPUI Android IDE | **22.78 MiB** (`23,889,408 bytes`) | **1× baseline** |
+| **Android Studio (`studio64.exe` install)** | Full JetBrains/JVM IDE (`D:\Program Files (x86)\Android`, v`251.26094.121.0-AI`) | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes` across `2,819` files) | **DroidForge is `137.7×` smaller on disk** |
+| **Google `platform-tools` folder** | Official Android CLI tools directory | **17.05 MiB** (`17,876,259 bytes`) | DroidForge is only **+5.73 MiB** larger for a full IDE |
+| **Google `adb.exe` standalone binary** | Single CLI binary (`v1.0.41 / 37.0.3`) | **8.26 MiB** (`8,659,608 bytes`) | Full DroidForge IDE is **`2.76×` the size of `adb.exe`** |
 
-> **Why Rust + GPUI?** Traditional JVM/Electron IDEs ship multi-gigabyte installations (`3.06 GiB` measured locally for Android Studio) and multi-hundred-megabyte runtimes. DroidForge compiles to a self-contained **22.62 MiB** native GPU-rendered executable — barely larger than Google's CLI `platform-tools` (`17.05 MiB`) — that opens in **0.70 s** and idles at **~31 MiB private memory**. See [Binary Size and Performance](docs/performance.md) for exact hashes, paths, and benchmark methodology.
+> **Why Rust + GPUI?** Traditional JVM/Electron IDEs ship multi-gigabyte installations (`3.06 GiB` measured locally for Android Studio) and multi-hundred-megabyte runtimes. DroidForge compiles to a self-contained **22.78 MiB** native GPU-rendered executable — barely larger than Google's CLI `platform-tools` (`17.05 MiB`) — that opens in **0.69 s** and idles at **~31 MiB private memory**. See [Binary Size and Performance](docs/performance.md) for exact hashes and benchmark methodology.
 
 ---
 
@@ -39,8 +39,8 @@ It is an actively developed **0.1.0** project. Platform packaging, hardware cove
 | Area | Current scope |
 |---|---|
 | Android devices | ADB executable discovery, device listing/parsing, property enrichment, and common device actions through the ADB service layer. |
-| Projects & Gradle | Android Gradle project inspection (`settings.gradle(.kts)`, `libs.versions.toml`, wrapper metadata), **Sync Project with Gradle**, dependency resolution, build cancellation, and APK/AAB artifact discovery. |
-| Kotlin LSP | Non-blocking JSON-RPC 2.0 stdio integration with JetBrains [`kotlin-lsp`](https://github.com/Kotlin/kotlin-lsp): completion popup, signature help, hover docs, live diagnostics, Go to Definition, Find References, Organize Imports, and semantic highlighting (with automatic line-tokenizer fallback). |
+| Projects & Gradle | Android Gradle project inspection (`settings.gradle(.kts)`, `libs.versions.toml`, nested modules, Groovy/Kotlin DSL, wrapper metadata), **Sync Project with Gradle** (with cancellation & distinct inspection/LSP/dependency statuses), **Stop Daemons** (`gradlew --stop` with user-wide confirmation dialog + opt-in post-build toggle), build cancellation, and APK/AAB artifact discovery. |
+| Kotlin LSP | Non-blocking JSON-RPC 2.0 stdio integration with user-installed JetBrains [`kotlin-lsp`](https://github.com/Kotlin/kotlin-lsp) (experimental AGP import): completion popup, signature help, hover docs, live diagnostics, Go to Definition, Find References, Organize Imports, and semantic highlighting (with automatic line-tokenizer fallback when offline). Not full Android Studio parity or Compose Preview. |
 | SDK environment | Android SDK, platform-tools, build-tools, JDK, Gradle and emulator-related environment discovery. |
 | Logcat | threadtime parsing, bounded buffering, filtering, stream controls, and crash/ANR detection. |
 | Screen mirroring | Discovery and lifecycle management for the official scrcpy executable. Mirroring runs in its own native window. |
@@ -82,9 +82,9 @@ Download published release assets from the [GitHub Releases page](https://github
 
 See the [Windows](docs/installation-windows.md), [Linux](docs/installation-linux.md) and [macOS](docs/installation-macos.md) setup guides.
 
-**Windows binary footprint:** the verified release executable (`target/release/droidforge.exe`) is `23,718,400` bytes (**22.62 MiB / 23.72 MB**), PE32+ x86-64 (SHA-256 `2b7d3e74d7842ad4df591e1560e436c249f94db5066c0e4b93eeb1d2a86c82cf`). It is a portable, unsigned `.exe` with bundled `Manrope` and `JetBrains Mono` typography, embedded SQLite, Kotlin LSP JSON-RPC client, and GPUI 0.3. Windows builds are native **GUI-subsystem** executables (no console window) with an embedded icon and native title bar, and can be launched detached from a terminal via the Start Menu/Desktop shortcut (`--ide`, `--ai`, and `--ai-providers` launch flags are also supported).
+**Windows binary footprint:** the latest release executable built from `main` (`target/release/droidforge.exe`) is `23,889,408` bytes (**22.78 MiB / 23.89 MB**), PE32+ x86-64 (SHA-256 `DD1410954CE796275386DF8EA1CA68F51629D06017C11102380BD5789FCB1D26`). It is a portable, unsigned `.exe` with bundled `Manrope` and `JetBrains Mono` typography, embedded SQLite, Kotlin LSP JSON-RPC client, and GPUI 0.3. Windows builds are native **GUI-subsystem** executables (no console window) with an embedded icon and native title bar, and can be launched detached from a terminal (`--ide`, `--ai`, `--ai-providers`, `--build`, `--settings`, `--project <PATH>`, and `--sync-gradle` launch flags are supported). Note: the published `v0.1.0` GitHub Release asset reflects the prior v0.1.0 tag until live `kotlin-lsp` verification completes and a new release asset is published.
 
-**Startup & memory performance:** measured on Windows 11 Build 26300 (`Intel Core i5-10210U @ 1.60 GHz`, `19.8 GB RAM`) via [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1), DroidForge reaches its first visible window in **699.8 ms median** (**689.9 ms mean** across 5 runs after 1 warm-up) and idles at **61.71 MiB Working Set / 30.66 MiB Private Memory** in IDE mode `--ide` (**62.54 MiB Working Set / 31.25 MiB Private Memory** in the Welcome Window). See [Binary Size and Performance](docs/performance.md) for full details.
+**Startup & memory performance:** measured on Windows 11 Build 26300 (`Intel Core i5-10210U @ 1.60 GHz`, `19.8 GB RAM`) via [`scripts/measure-startup.ps1`](scripts/measure-startup.ps1), DroidForge reaches its first visible window in **694.8 ms median** (**728.7 ms mean** across 5 runs after 1 warm-up) and idles at **63.78 MiB Working Set / 30.84 MiB Private Memory** in IDE mode `--ide` (**64.53 MiB Working Set / 31.42 MiB Private Memory** in the Welcome Window). See [Binary Size and Performance](docs/performance.md) for full details.
 
 ## Security & Privacy Architecture
 
@@ -99,12 +99,12 @@ DroidForge treats local source code, device diagnostics, and API credentials as 
 
 ## What's changed
 
-- **Kotlin Language Intelligence (`droidforge-lsp`) & Gradle Project Sync**: New asynchronous JSON-RPC 2.0 stdio LSP crate for JetBrains `kotlin-lsp` (user-installed; not bundled due to JetBrains licensing) with completion popup, signature help, hover docs, live diagnostics, Go to Definition, clickable Find References, Organize Imports, live semantic highlighting, Gradle version-catalog/wrapper/AGP inspection, and a sample project at [`samples/android-kotlin-sample/`](samples/android-kotlin-sample). See [Kotlin LSP & Gradle Sync](docs/KOTLIN_LSP_AND_GRADLE_SYNC.md).
+- **Kotlin Language Intelligence (`droidforge-lsp`), Gradle Project Sync & Daemon Control**: Asynchronous JSON-RPC 2.0 stdio client for user-installed JetBrains `kotlin-lsp` (not bundled due to JetBrains licensing) with completion popup, signature help, hover docs, live diagnostics, Go to Definition, Find References, Organize Imports, and semantic highlighting (automatic line-tokenizer fallback when offline). Includes Gradle root/multi-module/Groovy+Kotlin DSL/version-catalog inspection, **Sync Project with Gradle** (with cancellation and accurate LSP error reporting), **Stop Daemons** (`gradlew --stop` with explicit user-wide scope confirmation dialog and opt-in `Stop Gradle Daemons After Build` setting, off by default), and a sample project at [`samples/android-kotlin-sample/`](samples/android-kotlin-sample). See [Kotlin LSP & Gradle Sync](docs/KOTLIN_LSP_AND_GRADLE_SYNC.md).
 - **Live Multi-Provider AI Model Browser**: Browse working models directly from your API key or local endpoint across **OpenAI**, **Anthropic**, **Google Gemini** (auto-normalizing `models/` prefixes & `generateContent` capability), **Ollama**, and **OpenAI-Compatible** endpoints, with live search filtering and Chat/Providers quick switching.
 - **IntelliJ / Android Studio *Islands* UI & Welcome Studio**: floating rounded islands (`Obsidian Forge` dark & `Studio Daylight` light themes), unified IDE header with project switcher and grouped Run Widget, `Ctrl+K` Search Everywhere, SVG tool-window stripes, Android Studio template picker (`Empty Activity`, `Empty Views Activity`, `Bottom Navigation Views`), and an inline New Project Wizard.
 - **Bundled studio typography & vector iconography**: embedded `Manrope` UI font + `JetBrains Mono` code/metrics font and crisp native 24x24 SVG icons across all panels.
 - **Security hardening & CI fixes**: zero HTTP auto-redirects, HTTPS remote endpoint validation, `adb shell` & Gradle flag-injection guards, strict project scaffold traversal checks, fixed Inno Setup `droidforge.iss` paths, and tag-triggered `publish-release` automation in `.github/workflows/release.yml`.
-- **Workspace quality gates**: `unsafe_code = "forbid"`, `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and **50 passing unit tests**.
+- **Workspace quality gates**: `unsafe_code = "forbid"`, `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and **60 passing unit tests** (plus real local Android Gradle validation documented in [`docs/KOTLIN_LSP_AND_GRADLE_SYNC.md`](docs/KOTLIN_LSP_AND_GRADLE_SYNC.md)).
 
 ## Windows app
 

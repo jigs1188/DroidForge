@@ -17,6 +17,9 @@ pub fn render(
 ) -> impl IntoElement {
     div()
         .size_full()
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
         .p_3()
         .bg(p.bg_editor)
         .flex()
@@ -29,7 +32,8 @@ pub fn render(
         .child(
             // Left section list (IntelliJ / Android Studio Settings tree)
             div()
-                .w(gpui::px(180.0))
+                .w(gpui::px(148.0))
+                .flex_none()
                 .p_2()
                 .rounded_sm()
                 .bg(p.bg_panel)
@@ -86,6 +90,9 @@ pub fn render(
             // Right settings body
             div()
                 .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
                 .p_4()
                 .rounded_sm()
                 .bg(p.bg_panel)
@@ -197,6 +204,23 @@ fn render_general(
             cx,
             |a, cx| a.adjust_logcat_capacity(-1_000, cx),
             |a, cx| a.adjust_logcat_capacity(1_000, cx),
+        ))
+        .child(action_row(
+            "Stop Gradle Daemons After Build",
+            if app.settings.stop_gradle_daemons_after_build {
+                "Enabled — runs `gradlew --stop` after builds (stops same-version daemons user-wide)"
+            } else {
+                "Disabled (recommended) — keeps Gradle daemon warm for faster rebuilds"
+            },
+            if app.settings.stop_gradle_daemons_after_build {
+                "Disable"
+            } else {
+                "Enable"
+            },
+            "set-auto-stop-daemon",
+            p,
+            cx,
+            |a, cx| a.toggle_stop_daemons_after_build(cx),
         ))
 }
 
@@ -687,6 +711,8 @@ fn action_row(
         .gap_3()
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_0p5()
@@ -722,6 +748,8 @@ fn stepper_row(
         .justify_between()
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_0p5()
@@ -730,6 +758,7 @@ fn stepper_row(
         )
         .child(
             div()
+                .flex_none()
                 .flex()
                 .flex_row()
                 .gap_1()

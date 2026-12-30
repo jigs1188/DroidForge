@@ -1,12 +1,12 @@
 //! Build Manager & APK Deployment view.
 
-use droidforge_domain::{BuildStatus, BuildTarget, DiagnosticSeverity};
+use droidforge_domain::{BuildStatus, BuildTarget, DiagnosticSeverity, GradleDaemonStopPhase};
 use gpui::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 
-use crate::components::{ide_accent_icon_btn, ide_btn, ide_icon_btn};
+use crate::components::{ide_accent_icon_btn, ide_btn, ide_btn_state, ide_icon_btn};
 use crate::icons;
 use crate::state::DroidForgeApp;
 use crate::theme::{Palette, font, radius};
@@ -25,6 +25,15 @@ pub fn render(
         .clone()
         .or_else(|| app.devices.first().map(|d| d.serial.clone()))
         .unwrap_or_else(|| "None".to_string());
+    let has_wrapper = app.has_valid_active_gradle_wrapper();
+    let can_stop_daemons =
+        !app.is_building && !app.gradle_daemon_status.phase.is_stopping() && has_wrapper;
+    let daemon_color = match app.gradle_daemon_status.phase {
+        GradleDaemonStopPhase::Ready => p.text_muted,
+        GradleDaemonStopPhase::Stopping => p.warning,
+        GradleDaemonStopPhase::Succeeded => p.android,
+        GradleDaemonStopPhase::Failed => p.danger,
+    };
 
     div()
         .size_full()
@@ -35,14 +44,17 @@ pub fn render(
         .gap_3()
         .child(
             div()
+                .w_full()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_3()
                 .child(
                     div()
-                        .min_w_0()
+                        .min_w(px(220.0))
+                        .flex_1()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -90,6 +102,7 @@ pub fn render(
                         .flex_none()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .gap_1p5()
                         .child(ide_btn("bld-clean", "Clean", p, cx, |a, cx| {
                             a.clean_project(cx)
@@ -97,6 +110,18 @@ pub fn render(
                         .child(ide_btn("bld-test", "Run Tests", p, cx, |a, cx| {
                             a.run_unit_tests(cx)
                         }))
+                        .child(ide_btn_state(
+                            "bld-stop-daemons",
+                            if app.gradle_daemon_status.phase.is_stopping() {
+                                "Stopping Daemons..."
+                            } else {
+                                "Stop Daemons"
+                            },
+                            can_stop_daemons,
+                            p,
+                            cx,
+                            |a, cx| a.stop_gradle_daemons(cx),
+                        ))
                         .child(if app.is_building {
                             crate::components::ide_accent_btn(
                                 "bld-cancel",
@@ -167,6 +192,52 @@ pub fn render(
                         .child(target.label())
                 }),
             ),
+        )
+        .child(
+            div()
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .rounded(px(radius::SM))
+                .bg(p.bg_panel)
+                .border_1()
+                .border_color(p.border_subtle)
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .font_family(font::MONO)
+                .text_size(px(11.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_color(daemon_color)
+                        .child(format!(
+                            "Gradle Daemons: {}{}",
+                            app.gradle_daemon_status.message,
+                            if !has_wrapper {
+                                " (no Gradle wrapper at project root)"
+                            } else {
+                                ""
+                            }
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(if app.settings.stop_gradle_daemons_after_build {
+                            p.warning
+                        } else {
+                            p.text_muted
+                        })
+                        .child(if app.settings.stop_gradle_daemons_after_build {
+                            "Auto-stop after build: ON"
+                        } else {
+                            "Auto-stop after build: OFF"
+                        }),
+                ),
         )
         .child(
             div()

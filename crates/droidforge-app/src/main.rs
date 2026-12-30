@@ -48,9 +48,17 @@ fn main() {
                 ..Default::default()
             };
 
-            let start_in_ide = std::env::args().any(|arg| arg == "--ide");
-            let start_in_ai = std::env::args().any(|arg| arg == "--ai");
-            let start_in_ai_providers = std::env::args().any(|arg| arg == "--ai-providers");
+            let args: Vec<String> = std::env::args().collect();
+            let start_in_ide = args.iter().any(|arg| arg == "--ide");
+            let start_in_ai = args.iter().any(|arg| arg == "--ai");
+            let start_in_ai_providers = args.iter().any(|arg| arg == "--ai-providers");
+            let start_in_build = args.iter().any(|arg| arg == "--build");
+            let start_in_settings = args.iter().any(|arg| arg == "--settings");
+            let auto_sync_gradle = args.iter().any(|arg| arg == "--sync-gradle");
+            let cli_project = args
+                .windows(2)
+                .find(|w| w[0] == "--project")
+                .map(|w| std::path::PathBuf::from(&w[1]));
             cx.open_window(options, move |_window, cx| {
                 cx.new(|cx| {
                     let mut app = DroidForgeApp::new(cx);
@@ -58,12 +66,30 @@ fn main() {
                         app.force_ide_start = true;
                         app.active_section = droidforge_domain::NavSection::AiAssistant;
                         app.ai_subtab = state::AiSubTab::Providers;
+                        app.keep_cli_section = true;
                     } else if start_in_ai {
                         app.force_ide_start = true;
                         app.active_section = droidforge_domain::NavSection::AiAssistant;
+                        app.keep_cli_section = true;
+                    } else if start_in_build {
+                        app.force_ide_start = true;
+                        app.active_section = droidforge_domain::NavSection::BuildManager;
+                        app.keep_cli_section = true;
+                    } else if start_in_settings {
+                        app.force_ide_start = true;
+                        app.active_section = droidforge_domain::NavSection::Settings;
+                        app.keep_cli_section = true;
                     } else if start_in_ide {
                         app.force_ide_start = true;
                         app.active_section = droidforge_domain::NavSection::Inspector;
+                    }
+                    if let Some(proj_path) = cli_project.filter(|p| p.is_dir()) {
+                        app.force_ide_start = true;
+                        app.pending_auto_sync_gradle = auto_sync_gradle;
+                        app.pending_open_project_path = Some(proj_path.clone());
+                        app.send(droidforge_domain::AppCommand::RegisterProject {
+                            path: proj_path,
+                        });
                     }
                     app
                 })

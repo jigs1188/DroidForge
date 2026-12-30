@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -18,8 +19,8 @@ use droidforge_build::{BuildEngine, GradleBuildEngine, parse_gradle_diagnostic};
 use droidforge_devices::DeviceManager;
 use droidforge_domain::{
     AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand, AppEvent, AppSettings,
-    BuildStatus, BuildTarget, GradleSyncPhase, GradleSyncStatus, LspServerStatus, OutputLogLine,
-    OutputSeverity, SystemReadiness,
+    BuildStatus, BuildTarget, GradleDaemonStatus, GradleDaemonStopPhase, GradleSyncPhase,
+    GradleSyncStatus, LspServerStatus, OutputLogLine, OutputSeverity, SystemReadiness,
 };
 use droidforge_logcat::{BoundedLogBuffer, export_entries, parse_threadtime_line};
 use droidforge_lsp::{
@@ -30,7 +31,9 @@ use droidforge_process::terminal::PtyTerminalSession;
 use droidforge_process::{
     ProcessRunner, ProcessSpec, ProcessStreamLine, StreamKind, TokioProcessRunner,
 };
-use droidforge_projects::{ProjectManager, inspect_gradle_project};
+use droidforge_projects::{
+    ProjectManager, find_gradle_wrapper, find_module_build_file, inspect_gradle_project,
+};
 use droidforge_sdk::SdkManager;
 use droidforge_streaming::{ScrcpyManager, ScreenStreamer, discover_scrcpy_executable};
 use droidforge_util::AppPaths;
@@ -118,6 +121,9 @@ struct AppCore {
     active_lsp: Option<Arc<LspClient>>,
     active_lsp_root: Option<PathBuf>,
     active_sync_cancel: Option<CancellationToken>,
+    sync_generation: Arc<AtomicU64>,
+    last_sync_status: GradleSyncStatus,
+    daemon_stop_in_progress: Arc<AtomicBool>,
 }
 
 impl AppCore {
@@ -205,6 +211,9 @@ impl AppCore {
             active_lsp: None,
             active_lsp_root: None,
             active_sync_cancel: None,
+            sync_generation: Arc::new(AtomicU64::new(0)),
+            last_sync_status: GradleSyncStatus::default(),
+            daemon_stop_in_progress: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -488,6 +497,12 @@ impl AppCore {
                 }
                 AppCommand::SyncGradleProject { project_id } => {
                     self.handle_sync_gradle_project(project_id).await;
+                }
+                AppCommand::CancelGradleSync => {
+                    self.handle_cancel_gradle_sync().await;
+                }
+                AppCommand::StopGradleDaemons { project_id } => {
+                    self.handle_stop_gradle_daemons(project_id).await;
                 }
                 AppCommand::ClearOutput => {
                     self.log("core", OutputSeverity::Info, "Output log cleared.")
@@ -1137,6 +1152,8 @@ impl AppCore {
                     .as_ref()
                     .and_then(|d| d.list_recent_builds(20).ok())
                     .unwrap_or_default();
+                let should_auto_stop = self.settings.stop_gradle_daemons_after_build
+                    && record.status != BuildStatus::Cancelled;
                 self.emit(AppEvent::BuildStateChanged {
                     is_building: false,
                     active_record: Some(record),
@@ -1144,6 +1161,9 @@ impl AppCore {
                 .await;
                 self.emit(AppEvent::BuildHistoryUpdated { recent_builds })
                     .await;
+                if should_auto_stop {
+                    self.handle_stop_gradle_daemons(project.id).await;
+                }
             }
             Err(err) => {
                 self.log("build", OutputSeverity::Error, err.to_string())
@@ -2071,19 +2091,202 @@ impl AppCore {
         });
     }
 
-    async fn handle_sync_gradle_project(&mut self, project_id: Uuid) {
-        let Some(project) = self.project_manager.get_by_id(project_id) else {
-            self.emit(AppEvent::Error {
-                context: "gradle-sync".to_string(),
-                message: "Selected project could not be found.".to_string(),
+    async fn emit_gradle_sync(&mut self, status: GradleSyncStatus) {
+        self.last_sync_status = status.clone();
+        self.emit(AppEvent::GradleSyncStatusChanged { status })
+            .await;
+    }
+
+    async fn handle_cancel_gradle_sync(&mut self) {
+        self.sync_generation.fetch_add(1, Ordering::AcqRel);
+        if let Some(cancel) = self.active_sync_cancel.take() {
+            cancel.cancel();
+            let mut status = self.last_sync_status.clone();
+            status.phase = GradleSyncPhase::Cancelled;
+            status.message = "Gradle synchronization cancelled by user.".to_string();
+            self.emit_gradle_sync(status).await;
+            self.log(
+                "gradle-sync",
+                OutputSeverity::Warn,
+                "Gradle sync cancelled.",
+            )
+            .await;
+        } else if self.last_sync_status.phase.is_busy() {
+            let mut status = self.last_sync_status.clone();
+            status.phase = GradleSyncPhase::Cancelled;
+            status.message = "Gradle synchronization cancelled.".to_string();
+            self.emit_gradle_sync(status).await;
+        }
+    }
+
+    async fn handle_stop_gradle_daemons(&mut self, project_id: Uuid) {
+        if self.active_build_cancel.is_some() {
+            let msg = "Cannot stop Gradle daemons while a DroidForge build is running.".to_string();
+            self.log("gradle", OutputSeverity::Warn, &msg).await;
+            self.emit(AppEvent::GradleDaemonStatusChanged {
+                status: GradleDaemonStatus {
+                    phase: GradleDaemonStopPhase::Failed,
+                    project_id: Some(project_id),
+                    project_name: None,
+                    message: "Failed".to_string(),
+                    error: Some(msg),
+                    updated_at: Some(Utc::now()),
+                },
             })
             .await;
+            return;
+        }
+
+        if self
+            .daemon_stop_in_progress
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            self.log(
+                "gradle",
+                OutputSeverity::Warn,
+                "Gradle daemon stop already in progress; ignoring duplicate request.",
+            )
+            .await;
+            return;
+        }
+
+        let Some(mut project) = self.project_manager.get_by_id(project_id) else {
+            self.daemon_stop_in_progress.store(false, Ordering::Release);
+            let msg = "Selected project could not be found.".to_string();
+            self.log("gradle", OutputSeverity::Error, &msg).await;
+            self.emit(AppEvent::GradleDaemonStatusChanged {
+                status: GradleDaemonStatus {
+                    phase: GradleDaemonStopPhase::Failed,
+                    project_id: Some(project_id),
+                    project_name: None,
+                    message: "Failed".to_string(),
+                    error: Some(msg),
+                    updated_at: Some(Utc::now()),
+                },
+            })
+            .await;
+            return;
+        };
+
+        let resolved_wrapper = find_gradle_wrapper(&project.root_path)
+            .or_else(|| project.gradle_wrapper_path.clone().filter(|p| p.is_file()));
+        let Some(wrapper) = resolved_wrapper else {
+            self.daemon_stop_in_progress.store(false, Ordering::Release);
+            let msg = format!(
+                "No Gradle Wrapper (gradlew / gradlew.bat) found for project '{}'.",
+                project.name
+            );
+            self.log("gradle", OutputSeverity::Error, &msg).await;
+            self.emit(AppEvent::GradleDaemonStatusChanged {
+                status: GradleDaemonStatus {
+                    phase: GradleDaemonStopPhase::Failed,
+                    project_id: Some(project.id),
+                    project_name: Some(project.name.clone()),
+                    message: "Failed".to_string(),
+                    error: Some(msg),
+                    updated_at: Some(Utc::now()),
+                },
+            })
+            .await;
+            return;
+        };
+        project.gradle_wrapper_path = Some(wrapper.clone());
+
+        self.emit(AppEvent::GradleDaemonStatusChanged {
+            status: GradleDaemonStatus {
+                phase: GradleDaemonStopPhase::Stopping,
+                project_id: Some(project.id),
+                project_name: Some(project.name.clone()),
+                message: "Stopping Gradle daemons".to_string(),
+                error: None,
+                updated_at: None,
+            },
+        })
+        .await;
+
+        self.log(
+            "gradle",
+            OutputSeverity::Info,
+            format!(
+                "Running {} --stop (stops background daemons of this Gradle version for current OS user)...",
+                wrapper.display()
+            ),
+        )
+        .await;
+
+        let build_engine = Arc::clone(&self.build_engine);
+        let evt_tx = self.evt_tx.clone();
+        let flag = Arc::clone(&self.daemon_stop_in_progress);
+        let cancel = self.cancel.child_token();
+
+        tokio::spawn(async move {
+            let outcome = build_engine.stop_daemons(&project, cancel).await;
+            flag.store(false, Ordering::Release);
+
+            let (severity, log_msg, status) = match outcome {
+                Ok(summary) => (
+                    OutputSeverity::Success,
+                    format!("Gradle --stop completed: {summary}"),
+                    GradleDaemonStatus {
+                        phase: GradleDaemonStopPhase::Succeeded,
+                        project_id: Some(project.id),
+                        project_name: Some(project.name),
+                        message: format!("Successfully stopped ({summary})"),
+                        error: None,
+                        updated_at: Some(Utc::now()),
+                    },
+                ),
+                Err(err) => {
+                    let detail = err.to_string();
+                    (
+                        OutputSeverity::Error,
+                        format!("Gradle --stop failed: {detail}"),
+                        GradleDaemonStatus {
+                            phase: GradleDaemonStopPhase::Failed,
+                            project_id: Some(project.id),
+                            project_name: Some(project.name),
+                            message: format!("Failed: {detail}"),
+                            error: Some(detail),
+                            updated_at: Some(Utc::now()),
+                        },
+                    )
+                }
+            };
+
+            let _ = evt_tx
+                .send(AppEvent::OutputAppended {
+                    line: OutputLogLine {
+                        timestamp: Utc::now(),
+                        source: "gradle".to_string(),
+                        severity,
+                        message: log_msg,
+                    },
+                })
+                .await;
+            let _ = evt_tx
+                .send(AppEvent::GradleDaemonStatusChanged { status })
+                .await;
+        });
+    }
+
+    async fn handle_sync_gradle_project(&mut self, project_id: Uuid) {
+        let Some(project) = self.project_manager.get_by_id(project_id) else {
+            let status = GradleSyncStatus {
+                phase: GradleSyncPhase::Failed,
+                project_id: Some(project_id),
+                message: "Selected project could not be found.".to_string(),
+                error: Some("Selected project could not be found.".to_string()),
+                ..Default::default()
+            };
+            self.emit_gradle_sync(status).await;
             return;
         };
 
         if let Some(prev) = self.active_sync_cancel.take() {
             prev.cancel();
         }
+        let expected_gen = self.sync_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let cancel = CancellationToken::new();
         self.active_sync_cancel = Some(cancel.clone());
 
@@ -2094,10 +2297,7 @@ impl AppCore {
             message: "Inspecting Gradle project structure...".to_string(),
             ..Default::default()
         };
-        self.emit(AppEvent::GradleSyncStatusChanged {
-            status: status.clone(),
-        })
-        .await;
+        self.emit_gradle_sync(status.clone()).await;
 
         let inspection = match inspect_gradle_project(&project.root_path) {
             Ok(insp) => insp,
@@ -2105,8 +2305,7 @@ impl AppCore {
                 status.phase = GradleSyncPhase::Failed;
                 status.message = "Gradle inspection failed".to_string();
                 status.error = Some(err.to_string());
-                self.emit(AppEvent::GradleSyncStatusChanged { status })
-                    .await;
+                self.emit_gradle_sync(status).await;
                 return;
             }
         };
@@ -2118,15 +2317,16 @@ impl AppCore {
         status.android_app_modules = inspection.android_app_modules.clone();
         status.uses_version_catalog = inspection.version_catalog_path.is_some();
 
+        if cancel.is_cancelled() {
+            status.phase = GradleSyncPhase::Cancelled;
+            status.message = "Gradle synchronization cancelled.".to_string();
+            self.emit_gradle_sync(status).await;
+            return;
+        }
+
         if inspection.settings_file.is_none() || inspection.root_build_file.is_none() {
             status.warnings.push(
                 "Missing settings.gradle(.kts) or root build.gradle(.kts); project may not be a standard Gradle root."
-                    .to_string(),
-            );
-        }
-        if inspection.android_app_modules.is_empty() {
-            status.warnings.push(
-                "No Android application module (com.android.application) detected in included modules."
                     .to_string(),
             );
         }
@@ -2134,11 +2334,9 @@ impl AppCore {
         // Notify Kotlin LSP of changed build files (experimental AGP import).
         status.phase = GradleSyncPhase::ImportingLsp;
         status.message = "Triggering Kotlin LSP workspace refresh...".to_string();
-        self.emit(AppEvent::GradleSyncStatusChanged {
-            status: status.clone(),
-        })
-        .await;
+        self.emit_gradle_sync(status.clone()).await;
 
+        let mut lsp_refresh_failed = false;
         if let Some(lsp) = &self.active_lsp {
             let mut watched = Vec::new();
             if let Some(s) = &inspection.settings_file {
@@ -2153,62 +2351,122 @@ impl AppCore {
             if let Some(w) = &inspection.wrapper_properties {
                 watched.push(w.clone());
             }
-            if !watched.is_empty() {
-                let _ = lsp.notify_watched_files_changed(&watched).await;
-                status.lsp_import_active = true;
+            for module in &inspection.modules {
+                if let Some(mod_build) = find_module_build_file(&project.root_path, module)
+                    && !watched.contains(&mod_build)
+                {
+                    watched.push(mod_build);
+                }
             }
-            status.warnings.push(
-                "JetBrains Kotlin LSP Android Gradle Plugin import is experimental; verify R-class and variant resolution on complex projects."
-                    .to_string(),
-            );
+
+            if watched.is_empty() {
+                status.lsp_import_active = false;
+                status.warnings.push(
+                    "No Gradle configuration files found to refresh Kotlin LSP workspace."
+                        .to_string(),
+                );
+            } else {
+                match lsp.notify_watched_files_changed(&watched).await {
+                    Ok(()) => {
+                        status.lsp_import_active = true;
+                        status.warnings.push(
+                            "JetBrains Kotlin LSP notified of Gradle config files (experimental AGP import; symbol indexing runs asynchronously)."
+                                .to_string(),
+                        );
+                    }
+                    Err(err) => {
+                        status.lsp_import_active = false;
+                        lsp_refresh_failed = true;
+                        let warn_msg = format!(
+                            "Kotlin LSP workspace refresh failed (continuing with Gradle dependency check): {err}"
+                        );
+                        self.log("lsp", OutputSeverity::Warn, &warn_msg).await;
+                        status.warnings.push(warn_msg);
+                    }
+                }
+            }
         } else {
+            status.lsp_import_active = false;
             status.warnings.push(
-                "Kotlin LSP is not running; Gradle metadata was inspected without live IDE symbol import."
+                "Kotlin LSP is offline; Gradle metadata and dependencies are independent of IDE symbol indexing."
                     .to_string(),
             );
         }
 
-        // Validate JDK & Gradle Wrapper before running dependency resolution.
-        if !inspection.has_wrapper {
+        if cancel.is_cancelled() {
+            status.phase = GradleSyncPhase::Cancelled;
+            status.message = "Gradle synchronization cancelled.".to_string();
+            self.emit_gradle_sync(status).await;
+            return;
+        }
+
+        // Validate Gradle Wrapper before running dependency resolution.
+        let resolved_wrapper = find_gradle_wrapper(&project.root_path)
+            .or_else(|| project.gradle_wrapper_path.clone().filter(|p| p.is_file()));
+        let Some(wrapper) = resolved_wrapper.filter(|_| inspection.has_wrapper) else {
             status.phase = GradleSyncPhase::Failed;
             status.message = "Gradle Wrapper missing".to_string();
-            status.error = Some(
-                "No gradlew / gradlew.bat found at project root. Run `gradle wrapper` or add the Gradle Wrapper to enable dependency resolution."
-                    .to_string(),
-            );
+            status.error = Some(format!(
+                "No gradlew / gradlew.bat found at '{}'. Run `gradle wrapper` inside the project root or add the Gradle Wrapper to enable dependency resolution.",
+                project.root_path.display()
+            ));
             self.log(
-                "gradle",
+                "gradle-sync",
                 OutputSeverity::Error,
                 status.error.clone().unwrap_or_default(),
             )
             .await;
-            self.emit(AppEvent::GradleSyncStatusChanged { status })
-                .await;
+            self.emit_gradle_sync(status).await;
+            return;
+        };
+
+        if inspection.settings_file.is_none() {
+            status.phase = GradleSyncPhase::Failed;
+            status.message = "Missing settings.gradle(.kts)".to_string();
+            status.error = Some(
+                "Could not locate settings.gradle or settings.gradle.kts at the project root."
+                    .to_string(),
+            );
+            self.log(
+                "gradle-sync",
+                OutputSeverity::Error,
+                status.error.clone().unwrap_or_default(),
+            )
+            .await;
+            self.emit_gradle_sync(status).await;
             return;
         }
 
-        let Some(wrapper) = project.gradle_wrapper_path.clone() else {
+        let Some(app_mod) = inspection
+            .android_app_modules
+            .first()
+            .filter(|m| is_valid_gradle_module_path(m))
+            .cloned()
+        else {
+            status.phase = GradleSyncPhase::Failed;
+            status.message = "No Android app module found".to_string();
+            status.error = Some(if inspection.modules.is_empty() {
+                "No included Gradle modules found in settings.gradle(.kts).".to_string()
+            } else {
+                format!(
+                    "No Android application module (com.android.application) found among included modules [{}].",
+                    inspection.modules.join(", ")
+                )
+            });
+            self.log(
+                "gradle-sync",
+                OutputSeverity::Error,
+                status.error.clone().unwrap_or_default(),
+            )
+            .await;
+            self.emit_gradle_sync(status).await;
             return;
         };
 
         status.phase = GradleSyncPhase::ResolvingDependencies;
-        status.message = "Resolving Android Gradle dependencies...".to_string();
-        self.emit(AppEvent::GradleSyncStatusChanged {
-            status: status.clone(),
-        })
-        .await;
+        status.message = format!("Resolving {app_mod} debugCompileClasspath dependencies...");
+        self.emit_gradle_sync(status.clone()).await;
 
-        let app_mod = inspection
-            .android_app_modules
-            .first()
-            .filter(|m| {
-                !m.trim().is_empty()
-                    && !m.trim().starts_with('-')
-                    && m.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
-            })
-            .cloned()
-            .unwrap_or_else(|| ":app".to_string());
         let dep_task = format!("{app_mod}:dependencies");
         let spec = ProcessSpec::new(wrapper)
             .working_dir(&project.root_path)
@@ -2220,6 +2478,7 @@ impl AppCore {
 
         let runner = Arc::clone(&self.process_runner);
         let evt_tx = self.evt_tx.clone();
+        let sync_gen = Arc::clone(&self.sync_generation);
         let (line_tx, mut line_rx) = mpsc::channel::<ProcessStreamLine>(256);
         let evt_tx_stream = evt_tx.clone();
         tokio::spawn(async move {
@@ -2242,15 +2501,25 @@ impl AppCore {
         });
 
         tokio::spawn(async move {
-            match runner.run_streaming(spec, line_tx, cancel).await {
+            let outcome = runner.run_streaming(spec, line_tx, cancel.clone()).await;
+            if sync_gen.load(Ordering::Acquire) != expected_gen {
+                return;
+            }
+
+            match outcome {
                 Ok(output) if output.success => {
                     status.phase = GradleSyncPhase::Succeeded;
                     status.synced_at = Some(Utc::now());
                     status.message = if status.lsp_import_active {
-                        "Dependencies resolved & Kotlin LSP notified (experimental AGP import)"
-                            .to_string()
+                        format!(
+                            "Resolved {app_mod} dependencies & notified Kotlin LSP (experimental AGP import)"
+                        )
+                    } else if lsp_refresh_failed {
+                        format!(
+                            "Resolved {app_mod} dependencies (partial: Kotlin LSP refresh failed)"
+                        )
                     } else {
-                        "Gradle metadata & dependencies resolved (LSP offline)".to_string()
+                        format!("Resolved {app_mod} dependencies (Kotlin LSP offline)")
                     };
                 }
                 Ok(output) => {
@@ -2268,8 +2537,12 @@ impl AppCore {
                             format!("Gradle exited with code {:?}", output.exit_code)
                         });
                     status.phase = GradleSyncPhase::Failed;
-                    status.message = "Dependency resolution failed".to_string();
+                    status.message = format!("Dependency resolution failed for {app_mod}");
                     status.error = Some(detail);
+                }
+                Err(droidforge_process::ProcessError::Cancelled { .. }) => {
+                    status.phase = GradleSyncPhase::Cancelled;
+                    status.message = "Gradle synchronization cancelled.".to_string();
                 }
                 Err(err) => {
                     status.phase = GradleSyncPhase::Failed;
@@ -2281,5 +2554,214 @@ impl AppCore {
                 .send(AppEvent::GradleSyncStatusChanged { status })
                 .await;
         });
+    }
+}
+
+fn is_valid_gradle_module_path(module: &str) -> bool {
+    let trimmed = module.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with('-')
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use droidforge_process::MockProcessRunner;
+
+    fn test_core_with_runner(
+        runner: Arc<dyn ProcessRunner>,
+    ) -> (AppCore, mpsc::Receiver<AppEvent>) {
+        let (evt_tx, evt_rx) = mpsc::channel(128);
+        let db = Database::open_in_memory().ok();
+        let mut core = AppCore::new(evt_tx);
+        core.db = db.clone();
+        core.project_manager = ProjectManager::new(db);
+        core.process_runner = runner.clone();
+        core.build_engine = Arc::new(GradleBuildEngine::new(runner));
+        (core, evt_rx)
+    }
+
+    fn drain_events(rx: &mut mpsc::Receiver<AppEvent>) -> Vec<AppEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            out.push(ev);
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn stop_daemons_rejects_when_build_active() {
+        let runner = Arc::new(MockProcessRunner::new());
+        let (mut core, mut rx) = test_core_with_runner(runner);
+        let id = Uuid::new_v4();
+        core.active_build_cancel = Some(CancellationToken::new());
+
+        core.handle_stop_gradle_daemons(id).await;
+        let events = drain_events(&mut rx);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AppEvent::GradleDaemonStatusChanged { status }
+            if status.phase == GradleDaemonStopPhase::Failed
+                && status.error.as_deref().is_some_and(|s| s.contains("build is running"))
+        )));
+    }
+
+    #[tokio::test]
+    async fn stop_daemons_rejects_duplicate_in_flight_request() {
+        let runner = Arc::new(MockProcessRunner::new());
+        let (mut core, mut rx) = test_core_with_runner(runner);
+        let id = Uuid::new_v4();
+        core.daemon_stop_in_progress.store(true, Ordering::Release);
+
+        core.handle_stop_gradle_daemons(id).await;
+        let events = drain_events(&mut rx);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AppEvent::OutputAppended { line } if line.message.contains("duplicate")
+        )));
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            AppEvent::GradleDaemonStatusChanged { status } if status.phase == GradleDaemonStopPhase::Stopping
+        )));
+    }
+
+    #[tokio::test]
+    async fn sync_gradle_fails_cleanly_when_wrapper_missing() {
+        let tmp = std::env::temp_dir().join(format!("droidforge_nowrap_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.join("app/src/main")).expect("app dir");
+        std::fs::write(tmp.join("settings.gradle.kts"), "include(\":app\")\n").expect("settings");
+        std::fs::write(
+            tmp.join("app/build.gradle.kts"),
+            "plugins { id(\"com.android.application\") }\n",
+        )
+        .expect("app build");
+
+        let runner = Arc::new(MockProcessRunner::new());
+        let (mut core, mut rx) = test_core_with_runner(runner);
+        let project = core
+            .project_manager
+            .register_project(&tmp)
+            .expect("register");
+        core.handle_sync_gradle_project(project.id).await;
+
+        let events = drain_events(&mut rx);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AppEvent::GradleSyncStatusChanged { status }
+            if status.phase == GradleSyncPhase::Failed
+                && status.error.as_deref().is_some_and(|s| s.contains("gradle wrapper"))
+        )));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn sync_gradle_uses_discovered_nested_app_module_and_cancels_cleanly() {
+        let tmp = std::env::temp_dir().join(format!("droidforge_syncmod_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.join("mobile/app/src/main")).expect("app dir");
+        std::fs::write(tmp.join("gradlew"), "#!/bin/sh\n").expect("gradlew");
+        std::fs::write(tmp.join("gradlew.bat"), "@echo off\r\n").expect("gradlew.bat");
+        std::fs::write(
+            tmp.join("settings.gradle.kts"),
+            "include(\":mobile:app\")\n",
+        )
+        .expect("settings");
+        std::fs::write(
+            tmp.join("mobile/app/build.gradle.kts"),
+            "plugins { id(\"com.android.application\") }\n",
+        )
+        .expect("app build");
+
+        let runner = Arc::new(MockProcessRunner::new().with_stub(
+            &[
+                ":mobile:app:dependencies",
+                "--configuration",
+                "debugCompileClasspath",
+                "--console=plain",
+            ],
+            "+--- androidx.core:core-ktx:1.15.0\n",
+            "",
+            0,
+        ));
+        let (mut core, mut rx) = test_core_with_runner(runner);
+        let project = core
+            .project_manager
+            .register_project(&tmp)
+            .expect("register");
+        core.handle_sync_gradle_project(project.id).await;
+
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let events = drain_events(&mut rx);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AppEvent::GradleSyncStatusChanged { status }
+            if status.phase == GradleSyncPhase::Succeeded
+                && !status.lsp_import_active
+                && status.android_app_modules == vec![":mobile:app".to_string()]
+        )));
+
+        core.active_sync_cancel = Some(CancellationToken::new());
+        core.handle_cancel_gradle_sync().await;
+        let cancel_events = drain_events(&mut rx);
+        assert!(cancel_events.iter().any(|e| matches!(
+            e,
+            AppEvent::GradleSyncStatusChanged { status } if status.phase == GradleSyncPhase::Cancelled
+        )));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn sync_gradle_reports_lsp_error_instead_of_setting_import_active() {
+        let tmp = std::env::temp_dir().join(format!("droidforge_lsperr_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.join("app/src/main")).expect("app dir");
+        std::fs::write(tmp.join("gradlew"), "#!/bin/sh\n").expect("gradlew");
+        std::fs::write(tmp.join("gradlew.bat"), "@echo off\r\n").expect("gradlew.bat");
+        std::fs::write(tmp.join("settings.gradle.kts"), "include(\":app\")\n").expect("settings");
+        std::fs::write(
+            tmp.join("app/build.gradle.kts"),
+            "plugins { id(\"com.android.application\") }\n",
+        )
+        .expect("app build");
+
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let (r, w) = tokio::io::split(client_io);
+        let (ntx, _nrx) = mpsc::channel(8);
+        let lsp_client = LspClient::from_streams(r, w, Some(tmp.clone()), ntx, None);
+        drop(server_io); // Force disconnected LSP channel so notify fails!
+        tokio::time::sleep(Duration::from_millis(15)).await;
+
+        let runner = Arc::new(MockProcessRunner::new().with_stub(
+            &[
+                ":app:dependencies",
+                "--configuration",
+                "debugCompileClasspath",
+                "--console=plain",
+            ],
+            "+--- androidx.core:core-ktx:1.15.0\n",
+            "",
+            0,
+        ));
+        let (mut core, mut rx) = test_core_with_runner(runner);
+        core.active_lsp = Some(Arc::new(lsp_client));
+        let project = core
+            .project_manager
+            .register_project(&tmp)
+            .expect("register");
+        core.handle_sync_gradle_project(project.id).await;
+
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let events = drain_events(&mut rx);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AppEvent::GradleSyncStatusChanged { status }
+            if status.phase == GradleSyncPhase::Succeeded
+                && !status.lsp_import_active
+                && status.warnings.iter().any(|w| w.contains("workspace refresh failed"))
+        )));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

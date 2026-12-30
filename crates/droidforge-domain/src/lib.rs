@@ -744,6 +744,7 @@ pub enum GradleSyncPhase {
     ResolvingDependencies,
     Succeeded,
     Failed,
+    Cancelled,
 }
 
 impl GradleSyncPhase {
@@ -755,6 +756,7 @@ impl GradleSyncPhase {
             Self::ResolvingDependencies => "Resolving deps",
             Self::Succeeded => "Synced",
             Self::Failed => "Sync failed",
+            Self::Cancelled => "Cancelled",
         }
     }
 
@@ -763,6 +765,55 @@ impl GradleSyncPhase {
             self,
             Self::Inspecting | Self::ImportingLsp | Self::ResolvingDependencies
         )
+    }
+}
+
+/// Lifecycle state of user-triggered `gradlew --stop` execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GradleDaemonStopPhase {
+    #[default]
+    Ready,
+    Stopping,
+    Succeeded,
+    Failed,
+}
+
+impl GradleDaemonStopPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::Stopping => "Stopping Gradle daemons",
+            Self::Succeeded => "Successfully stopped",
+            Self::Failed => "Failed",
+        }
+    }
+
+    pub fn is_stopping(self) -> bool {
+        matches!(self, Self::Stopping)
+    }
+}
+
+/// Status of the most recent Gradle daemon stop operation reported to the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GradleDaemonStatus {
+    pub phase: GradleDaemonStopPhase,
+    pub project_id: Option<Uuid>,
+    pub project_name: Option<String>,
+    pub message: String,
+    pub error: Option<String>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+impl Default for GradleDaemonStatus {
+    fn default() -> Self {
+        Self {
+            phase: GradleDaemonStopPhase::Ready,
+            project_id: None,
+            project_name: None,
+            message: "Ready".to_string(),
+            error: None,
+            updated_at: None,
+        }
     }
 }
 
@@ -862,6 +913,8 @@ pub struct AppSettings {
     pub kotlin_lsp_path_override: Option<PathBuf>,
     #[serde(default = "default_true")]
     pub kotlin_lsp_enabled: bool,
+    #[serde(default)]
+    pub stop_gradle_daemons_after_build: bool,
 }
 
 impl Default for AppSettings {
@@ -889,6 +942,7 @@ impl Default for AppSettings {
             startup_section: default_startup_section(),
             kotlin_lsp_path_override: None,
             kotlin_lsp_enabled: true,
+            stop_gradle_daemons_after_build: false,
         }
     }
 }
@@ -1111,6 +1165,10 @@ pub enum AppCommand {
     LspCancelPending { path: Option<PathBuf> },
     /// Run Gradle project inspection, dependency check, and LSP workspace sync.
     SyncGradleProject { project_id: Uuid },
+    /// Cancel an active Gradle project synchronization if running.
+    CancelGradleSync,
+    /// Stop background Gradle daemons of the selected wrapper's Gradle version for the current user.
+    StopGradleDaemons { project_id: Uuid },
     /// Clear the in-memory bottom output buffer.
     ClearOutput,
     /// Request graceful core shutdown.
@@ -1234,6 +1292,9 @@ pub enum AppEvent {
     },
     GradleSyncStatusChanged {
         status: GradleSyncStatus,
+    },
+    GradleDaemonStatusChanged {
+        status: GradleDaemonStatus,
     },
     OutputAppended {
         line: OutputLogLine,

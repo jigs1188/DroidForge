@@ -213,7 +213,9 @@ pub fn render(
                             }))
                             .child(ide_btn(
                                 "ed-sync",
-                                if app.gradle_sync_status.phase == GradleSyncPhase::Succeeded
+                                if app.gradle_sync_status.phase.is_busy() {
+                                    "Cancel Sync"
+                                } else if app.gradle_sync_status.phase == GradleSyncPhase::Succeeded
                                     && app.gradle_sync_stale
                                 {
                                     "Sync Gradle *"
@@ -223,7 +225,11 @@ pub fn render(
                                 p,
                                 cx,
                                 |this, cx| {
-                                    this.sync_gradle_project(cx);
+                                    if this.gradle_sync_status.phase.is_busy() {
+                                        this.cancel_gradle_sync(cx);
+                                    } else {
+                                        this.sync_gradle_project(cx);
+                                    }
                                 },
                             )),
                     )
@@ -234,7 +240,7 @@ pub fn render(
                             .text_color(match app.gradle_sync_status.phase {
                                 GradleSyncPhase::Succeeded => p.android,
                                 GradleSyncPhase::Failed => p.danger,
-                                GradleSyncPhase::Idle => p.text_muted,
+                                GradleSyncPhase::Idle | GradleSyncPhase::Cancelled => p.text_muted,
                                 _ => p.warning,
                             })
                             .child(format!("Gradle: {}", app.gradle_sync_status.phase.label())),

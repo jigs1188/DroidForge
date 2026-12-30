@@ -4,17 +4,17 @@ This page separates measured facts from performance targets. Do not publish star
 
 ## Measured Windows release executable
 
-The release Windows executable built from the workspace (`target/release/droidforge.exe`, `v0.1.0`) has these measured properties:
+The release Windows executable built from the workspace (`target/release/droidforge.exe`) has these measured properties:
 
 | Property | Measurement |
 |---|---:|
-| File size | 23,718,400 bytes |
-| Binary size | 22.62 MiB (23.72 MB) |
+| File size | 23,889,408 bytes |
+| Binary size | 22.78 MiB (23.89 MB) |
 | Format | PE32+ |
 | Architecture | x86-64 |
 | Windows subsystem | GUI (Windows) |
 | Authenticode signature | Unsigned (portable `.exe`) |
-| SHA-256 | `2b7d3e74d7842ad4df591e1560e436c249f94db5066c0e4b93eeb1d2a86c82cf` |
+| SHA-256 | `DD1410954CE796275386DF8EA1CA68F51629D06017C11102380BD5789FCB1D26` |
 
 This is a portable standalone executable containing bundled `Manrope` and `JetBrains Mono` TrueType fonts, bundled SQLite (`rusqlite`), and GPU-accelerated `gpui` 0.3.0.
 
@@ -24,21 +24,21 @@ Measured on **Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz · 19.8 GB RAM · Micros
 
 | Metric | Result | Method / Sample Breakdown |
 |---|---:|---|
-| Time to first visible window (median) | **699.8 ms** | `scripts/measure-startup.ps1` (1 warm-up + 5 runs) |
-| Time to first visible window (mean) | **689.9 ms** | Samples: `589.1`, `736.7`, `732.7`, `699.8`, `691.1` ms |
-| Idle Working Set (Welcome) | **62.54 MiB** | `Process.WorkingSet64` ~1.2 s after launch |
-| Idle Private Memory (Welcome) | **31.25 MiB** | `Process.PrivateMemorySize64` ~1.2 s after launch |
-| Idle Working Set (IDE `--ide`) | **61.71 MiB** | `Process.WorkingSet64` ~1.2 s after launch |
-| Idle Private Memory (IDE `--ide`) | **30.66 MiB** | `Process.PrivateMemorySize64` ~1.2 s after launch |
+| Time to first visible window (median) | **694.8 ms** | `scripts/measure-startup.ps1` (1 warm-up + 5 runs) |
+| Time to first visible window (mean) | **728.7 ms** | Samples: `694.8`, `870.3`, `672.3`, `686.7`, `719.2` ms |
+| Idle Working Set (Welcome) | **64.53 MiB** | `Process.WorkingSet64` ~1.4 s after launch |
+| Idle Private Memory (Welcome) | **31.42 MiB** | `Process.PrivateMemorySize64` ~1.4 s after launch |
+| Idle Working Set (IDE `--ide`) | **63.78 MiB** | `Process.WorkingSet64` ~1.4 s after launch |
+| Idle Private Memory (IDE `--ide`) | **30.84 MiB** | `Process.PrivateMemorySize64` ~1.4 s after launch |
 
 ## Direct local footprint comparison (same Windows machine)
 
 | Software / Binary | Measured Path | File / Directory Size | Relative Footprint |
 |---|---|---:|---|
-| **DroidForge (`droidforge.exe`)** | `target\release\droidforge.exe` | **22.62 MiB** (`23,718,400 bytes`) | **1× baseline** |
-| **Android Studio (`251.26094.121.0-AI`)** | `D:\Program Files (x86)\Android` | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes`, `2,819` files) | DroidForge is **138.7× smaller** |
-| **Android `platform-tools` folder** | `%LOCALAPPDATA%\Android\Sdk\platform-tools` | **17.05 MiB** (`17,876,259 bytes`) | Only **5.57 MiB** smaller than DroidForge |
-| **Standalone `adb.exe` (`1.0.41 / 37.0.3`)** | `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` | **8.26 MiB** (`8,659,608 bytes`) | DroidForge is **2.74× `adb.exe`** (daemon idle: `14.66 MiB` WS / `3.74 MiB` Private) |
+| **DroidForge (`droidforge.exe`)** | `target\release\droidforge.exe` | **22.78 MiB** (`23,889,408 bytes`) | **1× baseline** |
+| **Android Studio (`251.26094.121.0-AI`)** | `D:\Program Files (x86)\Android` | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes`, `2,819` files) | DroidForge is **137.7× smaller** |
+| **Android `platform-tools` folder** | `%LOCALAPPDATA%\Android\Sdk\platform-tools` | **17.05 MiB** (`17,876,259 bytes`) | Only **+5.73 MiB** larger than `platform-tools` |
+| **Standalone `adb.exe` (`1.0.41 / 37.0.3`)** | `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` | **8.26 MiB** (`8,659,608 bytes`) | DroidForge is **2.76× `adb.exe`** (daemon idle: `14.66 MiB` WS / `3.74 MiB` Private) |
 
 ## Startup measurement
 

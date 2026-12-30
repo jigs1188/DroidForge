@@ -7,9 +7,9 @@ use std::time::Duration;
 use droidforge_core::CoreHandle;
 use droidforge_domain::{
     AiChatMessage, AiModelInfo, AiProviderConfig, AiProviderKind, AiProviderStatus, AppCommand,
-    AppEvent, AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, GradleSyncPhase,
-    GradleSyncStatus, LogEntry, LogLevel, LspCompletionItem, LspDiagnostic, LspHoverInfo,
-    LspLocation, LspSemanticToken, LspServerStatus, LspSignatureHelp, NavSection,
+    AppEvent, AppSettings, BuildDiagnostic, BuildRecord, BuildTarget, Device, GradleDaemonStatus,
+    GradleSyncPhase, GradleSyncStatus, LogEntry, LogLevel, LspCompletionItem, LspDiagnostic,
+    LspHoverInfo, LspLocation, LspSemanticToken, LspServerStatus, LspSignatureHelp, NavSection,
     NewProjectRequest, OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness,
     ThemeMode,
 };
@@ -180,11 +180,15 @@ pub struct DroidForgeApp {
     pub lsp_semantic_tokens: HashMap<PathBuf, Vec<LspSemanticToken>>,
     pub gradle_sync_status: GradleSyncStatus,
     pub gradle_sync_stale: bool,
+    pub gradle_daemon_status: GradleDaemonStatus,
     pub kotlin_lsp_path_input: String,
     pub project_files: Vec<PathBuf>,
     pub readiness: Option<SystemReadiness>,
     pub devices: Vec<Device>,
     pub projects: Vec<Project>,
+    pub pending_open_project_path: Option<PathBuf>,
+    pub pending_auto_sync_gradle: bool,
+    pub keep_cli_section: bool,
     pub recent_builds: Vec<BuildRecord>,
     pub build_diagnostics: Vec<BuildDiagnostic>,
     pub is_building: bool,
@@ -314,11 +318,15 @@ impl DroidForgeApp {
             lsp_semantic_tokens: HashMap::new(),
             gradle_sync_status: GradleSyncStatus::default(),
             gradle_sync_stale: false,
+            gradle_daemon_status: GradleDaemonStatus::default(),
             kotlin_lsp_path_input: String::new(),
             project_files: Vec::new(),
             readiness: None,
             devices: Vec::new(),
             projects: Vec::new(),
+            pending_open_project_path: None,
+            pending_auto_sync_gradle: false,
+            keep_cli_section: false,
             recent_builds: Vec::new(),
             build_diagnostics: Vec::new(),
             is_building: false,
@@ -613,6 +621,12 @@ impl DroidForgeApp {
             self.status_message = "Open an Android Gradle project before syncing.".to_string();
             cx.notify();
         }
+    }
+
+    pub fn cancel_gradle_sync(&mut self, cx: &mut Context<Self>) {
+        self.send(AppCommand::CancelGradleSync);
+        self.status_message = "Cancelling Gradle synchronization...".to_string();
+        cx.notify();
     }
 
     pub fn restart_kotlin_lsp(&mut self, cx: &mut Context<Self>) {
@@ -1362,6 +1376,73 @@ impl DroidForgeApp {
         cx.notify();
     }
 
+    pub fn has_valid_active_gradle_wrapper(&self) -> bool {
+        self.active_project()
+            .is_some_and(|p| p.gradle_wrapper_path.as_ref().is_some_and(|w| w.is_file()))
+    }
+
+    pub fn stop_gradle_daemons(&mut self, cx: &mut Context<Self>) {
+        if self.is_building || self.gradle_daemon_status.phase.is_stopping() {
+            return;
+        }
+        let Some(project) = self.active_project().cloned() else {
+            self.status_message =
+                "Select an Android project with a Gradle Wrapper first.".to_string();
+            cx.notify();
+            return;
+        };
+        if !project
+            .gradle_wrapper_path
+            .as_ref()
+            .is_some_and(|w| w.is_file())
+        {
+            self.status_message = format!(
+                "Cannot stop daemons: '{}' has no Gradle Wrapper on disk.",
+                project.name
+            );
+            cx.notify();
+            return;
+        }
+
+        let project_id = project.id;
+        let project_name = project.name.clone();
+        let prompt_name = project_name.clone();
+        cx.spawn(async move |this, cx| {
+            let confirmed = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::dialogs::confirm_destructive(
+                        "Stop Gradle Daemons",
+                        &format!(
+                            "Execute '{prompt_name}' Gradle Wrapper with --stop?\n\n\
+                             Important: Gradle's `--stop` stops ALL background Gradle daemons \
+                             of the same Gradle version running for the current OS user — \
+                             it is not limited to '{prompt_name}'. Other projects using that \
+                             Gradle version will also need to cold-start their daemon on the next build."
+                        ),
+                    )
+                })
+                .await;
+
+            if confirmed {
+                let _ = this.update(cx, |app, cx| {
+                    if !app.is_building && !app.gradle_daemon_status.phase.is_stopping() {
+                        app.gradle_daemon_status.phase =
+                            droidforge_domain::GradleDaemonStopPhase::Stopping;
+                        app.gradle_daemon_status.project_id = Some(project_id);
+                        app.gradle_daemon_status.project_name = Some(project_name);
+                        app.gradle_daemon_status.message = "Stopping Gradle daemons".to_string();
+                        app.gradle_daemon_status.error = None;
+                        app.status_message = "Stopping Gradle daemons...".to_string();
+                        app.send(AppCommand::StopGradleDaemons { project_id });
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn start_logcat(&mut self, cx: &mut Context<Self>) {
         if let Some(serial) = self
             .selected_device_serial
@@ -2033,6 +2114,12 @@ impl DroidForgeApp {
         self.persist_settings(cx);
     }
 
+    pub fn toggle_stop_daemons_after_build(&mut self, cx: &mut Context<Self>) {
+        self.settings.stop_gradle_daemons_after_build =
+            !self.settings.stop_gradle_daemons_after_build;
+        self.persist_settings(cx);
+    }
+
     pub fn toggle_ui_compact(&mut self, cx: &mut Context<Self>) {
         self.settings.ui_compact = !self.settings.ui_compact;
         self.persist_settings(cx);
@@ -2189,6 +2276,22 @@ impl DroidForgeApp {
                     self.devices = devices;
                 }
                 AppEvent::ProjectsUpdated { projects } => {
+                    if let Some(target_path) = self.pending_open_project_path.take()
+                        && let Some(matched) = projects.iter().find(|p| p.root_path == target_path)
+                    {
+                        let matched_id = matched.id;
+                        self.projects = projects;
+                        if self.keep_cli_section {
+                            self.select_project(matched_id, cx);
+                        } else {
+                            self.open_project_in_editor(matched_id, cx);
+                        }
+                        if self.pending_auto_sync_gradle {
+                            self.pending_auto_sync_gradle = false;
+                            self.sync_gradle_project(cx);
+                        }
+                        continue;
+                    }
                     let created_name = if self.new_proj_creating {
                         self.new_proj_creating = false;
                         Some(self.new_proj_name.trim().to_string())
@@ -2451,6 +2554,10 @@ impl DroidForgeApp {
                 AppEvent::GradleSyncStatusChanged { status } => {
                     self.status_message = status.message.clone();
                     self.gradle_sync_status = status;
+                }
+                AppEvent::GradleDaemonStatusChanged { status } => {
+                    self.status_message = status.message.clone();
+                    self.gradle_daemon_status = status;
                 }
                 AppEvent::OutputAppended { line } => {
                     if self.output_lines.len() >= MAX_OUTPUT_LINES {

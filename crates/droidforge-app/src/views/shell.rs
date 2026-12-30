@@ -1045,14 +1045,22 @@ fn render_right_panel(
                             .into_any_element(),
                         crate::components::ide_btn(
                             "rp-sync-gradle",
-                            if app.gradle_sync_stale {
+                            if app.gradle_sync_status.phase.is_busy() {
+                                "Cancel Gradle Sync"
+                            } else if app.gradle_sync_stale {
                                 "Sync Project with Gradle *"
                             } else {
                                 "Sync Project with Gradle"
                             },
                             p,
                             cx,
-                            |t, cx| t.sync_gradle_project(cx),
+                            |t, cx| {
+                                if t.gradle_sync_status.phase.is_busy() {
+                                    t.cancel_gradle_sync(cx);
+                                } else {
+                                    t.sync_gradle_project(cx);
+                                }
+                            },
                         )
                         .into_any_element(),
                         kv_row(
@@ -1061,7 +1069,8 @@ fn render_right_panel(
                             match app.gradle_sync_status.phase {
                                 droidforge_domain::GradleSyncPhase::Succeeded => p.android,
                                 droidforge_domain::GradleSyncPhase::Failed => p.danger,
-                                droidforge_domain::GradleSyncPhase::Idle => p.text_muted,
+                                droidforge_domain::GradleSyncPhase::Idle
+                                | droidforge_domain::GradleSyncPhase::Cancelled => p.text_muted,
                                 _ => p.warning,
                             },
                             p,
@@ -1098,6 +1107,53 @@ fn render_right_panel(
                             p,
                         )
                         .into_any_element(),
+                        kv_row(
+                            "Gradle / AGP",
+                            format!(
+                                "{} / {}",
+                                app.gradle_sync_status
+                                    .gradle_version
+                                    .as_deref()
+                                    .unwrap_or("—"),
+                                app.gradle_sync_status.agp_version.as_deref().unwrap_or("—")
+                            ),
+                            p.text_secondary,
+                            p,
+                        )
+                        .into_any_element(),
+                        kv_row(
+                            "App Modules",
+                            if app.gradle_sync_status.android_app_modules.is_empty() {
+                                "—".to_string()
+                            } else {
+                                app.gradle_sync_status.android_app_modules.join(", ")
+                            },
+                            p.text_secondary,
+                            p,
+                        )
+                        .into_any_element(),
+                        app.gradle_sync_status
+                            .error
+                            .as_ref()
+                            .map(|err| {
+                                div()
+                                    .p_2()
+                                    .rounded_sm()
+                                    .bg(p.bg_card)
+                                    .border_1()
+                                    .border_color(p.danger)
+                                    .text_size(px(10.5))
+                                    .text_color(p.danger)
+                                    .child(err.clone())
+                                    .into_any_element()
+                            })
+                            .unwrap_or_else(|| {
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(p.text_muted)
+                                    .child(app.gradle_sync_status.message.clone())
+                                    .into_any_element()
+                            }),
                     ],
                     RightTab::Device => vec![
                         div()

@@ -63,7 +63,8 @@ pub fn inspect_project(root: &Path) -> Result<Project, ProjectError> {
     let is_android_project = has_manifest || (has_settings && has_build_file);
     let language = detect_language(root);
     let modules = parse_settings_modules(root);
-    let gradle_meta = parse_app_build_config(root);
+    let android_app_modules = find_android_app_modules(root, &modules);
+    let gradle_meta = parse_app_build_config_for_modules(root, &android_app_modules);
 
     Ok(Project {
         id: Uuid::new_v4(),
@@ -190,15 +191,69 @@ struct AppBuildConfig {
     target_sdk: Option<u32>,
 }
 
-fn parse_app_build_config(root: &Path) -> AppBuildConfig {
+fn module_dir(root: &Path, module: &str) -> PathBuf {
+    let rel = module.trim_start_matches(':').replace(':', "/");
+    if rel.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(rel)
+    }
+}
+
+pub fn find_module_build_file(root: &Path, module: &str) -> Option<PathBuf> {
+    let dir = module_dir(root, module);
+    ["build.gradle.kts", "build.gradle"]
+        .into_iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+}
+
+fn has_android_app_plugin(content: &str) -> bool {
+    content.lines().any(|raw| {
+        let line = raw.trim();
+        !line.starts_with("//")
+            && (line.contains("com.android.application")
+                || line.contains("androidApplication")
+                || line.contains("libs.plugins.android.application"))
+    })
+}
+
+fn find_android_app_modules(root: &Path, modules: &[String]) -> Vec<String> {
+    let mut app_modules = Vec::new();
+    for module in modules {
+        if let Some(build_file) = find_module_build_file(root, module)
+            && let Ok(content) = std::fs::read_to_string(build_file)
+            && has_android_app_plugin(&content)
+        {
+            app_modules.push(module.clone());
+        }
+    }
+    app_modules
+}
+
+fn parse_app_build_config_for_modules(
+    root: &Path,
+    android_app_modules: &[String],
+) -> AppBuildConfig {
     let mut cfg = AppBuildConfig::default();
-    for candidate in [
+    let mut candidates: Vec<PathBuf> = android_app_modules
+        .iter()
+        .filter_map(|m| find_module_build_file(root, m))
+        .collect();
+    for fallback in [
         "app/build.gradle.kts",
         "app/build.gradle",
         "build.gradle.kts",
         "build.gradle",
     ] {
-        let Ok(content) = std::fs::read_to_string(root.join(candidate)) else {
+        let path = root.join(fallback);
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    }
+
+    for build_path in candidates {
+        let Ok(content) = std::fs::read_to_string(build_path) else {
             continue;
         };
         for line in content.lines() {
@@ -247,22 +302,79 @@ pub fn parse_settings_modules(root: &Path) -> Vec<String> {
 
 pub fn parse_modules_from_text(content: &str) -> Vec<String> {
     let mut modules = Vec::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("include") {
-            let quote = if trimmed.contains('"') { '"' } else { '\'' };
-            let mut in_quote = false;
-            let mut current = String::new();
-            for ch in trimmed.chars() {
-                if ch == quote {
-                    if in_quote && current.starts_with(':') {
-                        modules.push(current.clone());
+    let mut in_block_comment = false;
+    let mut in_multiline_include = false;
+
+    for raw_line in content.lines() {
+        let mut line = raw_line.trim().to_string();
+        if in_block_comment {
+            if let Some((_, after)) = line.split_once("*/") {
+                line = after.trim().to_string();
+                in_block_comment = false;
+            } else {
+                continue;
+            }
+        }
+        while let Some((before, rest)) = line.split_once("/*") {
+            if let Some((_, after)) = rest.split_once("*/") {
+                line = format!("{} {}", before.trim(), after.trim());
+            } else {
+                line = before.trim().to_string();
+                in_block_comment = true;
+                break;
+            }
+        }
+        if let Some((code, _)) = line.split_once("//") {
+            line = code.trim().to_string();
+        }
+        if line.is_empty() {
+            continue;
+        }
+
+        let is_include_stmt = line.starts_with("include")
+            && line
+                .get("include".len()..)
+                .is_none_or(|rest| rest.starts_with([' ', '\t', '(']));
+        if !is_include_stmt && !in_multiline_include {
+            continue;
+        }
+
+        if is_include_stmt && line.contains('(') && !line.contains(')') {
+            in_multiline_include = true;
+        } else if in_multiline_include && line.contains(')') {
+            in_multiline_include = false;
+        }
+
+        let mut active_quote: Option<char> = None;
+        let mut current = String::new();
+        for ch in line.chars() {
+            match active_quote {
+                Some(q) if ch == q => {
+                    let trimmed_mod = current.trim();
+                    if !trimmed_mod.is_empty()
+                        && !trimmed_mod.starts_with("include")
+                        && trimmed_mod.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.')
+                        })
+                    {
+                        let normalized = if trimmed_mod.starts_with(':') {
+                            trimmed_mod.to_string()
+                        } else {
+                            format!(":{trimmed_mod}")
+                        };
+                        if !modules.contains(&normalized) {
+                            modules.push(normalized);
+                        }
                     }
-                    in_quote = !in_quote;
                     current.clear();
-                } else if in_quote {
-                    current.push(ch);
+                    active_quote = None;
                 }
+                Some(_) => current.push(ch),
+                None if ch == '"' || ch == '\'' => {
+                    active_quote = Some(ch);
+                    current.clear();
+                }
+                None => {}
             }
         }
     }
@@ -372,30 +484,28 @@ pub fn inspect_gradle_project(root: &Path) -> Result<GradleProjectInspection, Pr
         && let Ok(content) = std::fs::read_to_string(build_path)
     {
         if agp_version.is_none() {
-            agp_version = parse_plugin_version(&content, "com.android.application");
+            agp_version = parse_plugin_version(&content, "com.android.application")
+                .or_else(|| parse_classpath_version(&content, "com.android.tools.build:gradle:"));
         }
         if kotlin_version.is_none() {
-            kotlin_version = parse_plugin_version(&content, "org.jetbrains.kotlin.android");
+            kotlin_version = parse_plugin_version(&content, "org.jetbrains.kotlin.android")
+                .or_else(|| parse_classpath_version(&content, "kotlin-gradle-plugin:"));
         }
     }
 
     let modules = parse_settings_modules(root);
-    let mut android_app_modules = Vec::new();
-    for module in &modules {
-        let rel = module.trim_start_matches(':').replace(':', "/");
-        if rel.is_empty() {
-            continue;
-        }
-        let mod_dir = root.join(rel);
-        for build_name in ["build.gradle.kts", "build.gradle"] {
-            let mod_build = mod_dir.join(build_name);
-            if let Ok(content) = std::fs::read_to_string(&mod_build)
-                && (content.contains("com.android.application")
-                    || content.contains("androidApplication")
-                    || content.contains("libs.plugins.android.application"))
+    let android_app_modules = find_android_app_modules(root, &modules);
+    if agp_version.is_none() || kotlin_version.is_none() {
+        for mod_id in &modules {
+            if let Some(build_file) = find_module_build_file(root, mod_id)
+                && let Ok(content) = std::fs::read_to_string(build_file)
             {
-                android_app_modules.push(module.clone());
-                break;
+                if agp_version.is_none() {
+                    agp_version = parse_plugin_version(&content, "com.android.application");
+                }
+                if kotlin_version.is_none() {
+                    kotlin_version = parse_plugin_version(&content, "org.jetbrains.kotlin.android");
+                }
             }
         }
     }
@@ -449,26 +559,69 @@ pub fn parse_gradle_wrapper_version(content: &str) -> Option<String> {
 pub fn parse_version_catalog_versions(content: &str) -> (Option<String>, Option<String>) {
     let mut agp = None;
     let mut kotlin = None;
-    let mut in_versions = false;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Section {
+        Other,
+        Versions,
+        Plugins,
+    }
+    let mut section = Section::Other;
+
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            in_versions = trimmed == "[versions]";
+            section = match trimmed {
+                "[versions]" => Section::Versions,
+                "[plugins]" => Section::Plugins,
+                _ => Section::Other,
+            };
             continue;
         }
-        if !in_versions || trimmed.starts_with('#') || trimmed.is_empty() {
+        if trimmed.starts_with('#') || trimmed.is_empty() {
             continue;
         }
-        if let Some((key, val)) = trimmed.split_once('=') {
+        if section == Section::Versions
+            && let Some((key, val)) = trimmed.split_once('=')
+        {
             let k = key.trim();
             if agp.is_none() && (k == "agp" || k == "androidGradlePlugin") {
                 agp = extract_quoted_value(val);
-            } else if kotlin.is_none() && (k == "kotlin" || k == "kgp") {
+            } else if kotlin.is_none()
+                && matches!(k, "kotlin" | "kgp" | "kotlinPlugin" | "kotlin-android")
+            {
                 kotlin = extract_quoted_value(val);
+            }
+        } else if section == Section::Plugins
+            && let Some(ver_idx) = trimmed.find("version")
+        {
+            let slice = &trimmed[ver_idx..];
+            if agp.is_none() && trimmed.contains("com.android.application") {
+                agp = extract_quoted_value(slice);
+            } else if kotlin.is_none() && trimmed.contains("org.jetbrains.kotlin.android") {
+                kotlin = extract_quoted_value(slice);
             }
         }
     }
     (agp, kotlin)
+}
+
+fn parse_classpath_version(content: &str, artifact_prefix: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//")
+            && let Some(idx) = trimmed.find(artifact_prefix)
+        {
+            let after = &trimmed[idx + artifact_prefix.len()..];
+            let end = after
+                .find(['"', '\'', ')', ' ', ','])
+                .unwrap_or(after.len());
+            let candidate = after[..end].trim();
+            if !candidate.is_empty() && !candidate.starts_with('$') {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn parse_plugin_version(content: &str, plugin_id: &str) -> Option<String> {
@@ -683,6 +836,54 @@ mod tests {
         assert_eq!(insp.android_app_modules, vec![":app".to_string()]);
         assert_eq!(insp.agp_version.as_deref(), Some("8.7.3"));
         assert_eq!(insp.kotlin_version.as_deref(), Some("2.0.21"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn inspects_nested_multi_module_groovy_and_version_catalog_project() {
+        let tmp = std::env::temp_dir().join(format!("droidforge_multimod_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.join("gradle")).expect("gradle dir");
+        std::fs::create_dir_all(tmp.join("mobile/app/src/main/kotlin")).expect("app dir");
+        std::fs::create_dir_all(tmp.join("core/network")).expect("core dir");
+
+        std::fs::write(
+            tmp.join("settings.gradle"),
+            "// comment: include ':ignored'\ninclude(\n  ':core:network',\n  ':mobile:app'\n)\n",
+        )
+        .expect("settings");
+        std::fs::write(
+            tmp.join("build.gradle"),
+            "buildscript {\n  dependencies {\n    classpath 'com.android.tools.build:gradle:8.7.2'\n  }\n}\n",
+        )
+        .expect("root build");
+        std::fs::write(
+            tmp.join("gradle/libs.versions.toml"),
+            "[versions]\nkotlin = \"2.0.21\"\n",
+        )
+        .expect("catalog");
+        std::fs::write(
+            tmp.join("mobile/app/build.gradle"),
+            "apply plugin: 'com.android.application'\nandroid {\n  namespace 'com.acme.nested'\n  compileSdk 35\n  defaultConfig {\n    applicationId 'com.acme.nested'\n    minSdk 26\n    targetSdk 35\n  }\n}\n",
+        )
+        .expect("nested app build");
+        std::fs::write(
+            tmp.join("core/network/build.gradle"),
+            "apply plugin: 'com.android.library'\n",
+        )
+        .expect("lib build");
+
+        let project = inspect_project(&tmp).expect("inspect project");
+        assert_eq!(project.modules, vec![":core:network", ":mobile:app"]);
+        assert_eq!(project.application_id.as_deref(), Some("com.acme.nested"));
+        assert_eq!(project.compile_sdk, Some(35));
+        assert_eq!(project.min_sdk, Some(26));
+
+        let insp = inspect_gradle_project(&tmp).expect("inspect gradle");
+        assert_eq!(insp.modules, vec![":core:network", ":mobile:app"]);
+        assert_eq!(insp.android_app_modules, vec![":mobile:app"]);
+        assert_eq!(insp.agp_version.as_deref(), Some("8.7.2"));
+        assert_eq!(insp.kotlin_version.as_deref(), Some("2.0.21"));
+        assert!(!insp.has_wrapper);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

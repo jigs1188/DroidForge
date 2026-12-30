@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 use droidforge_domain::{
@@ -137,6 +137,7 @@ type PendingMap =
 #[derive(Debug)]
 pub struct LspClient {
     writer_tx: mpsc::Sender<Value>,
+    connected: Arc<AtomicBool>,
     pending: PendingMap,
     next_id: AtomicI64,
     open_docs: Mutex<HashMap<PathBuf, i32>>,
@@ -229,10 +230,12 @@ impl LspClient {
         W: AsyncWrite + Unpin + Send + 'static,
     {
         let (writer_tx, mut writer_rx) = mpsc::channel::<Value>(256);
+        let connected = Arc::new(AtomicBool::new(true));
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
 
         // Writer task serializes outbound JSON-RPC messages with Content-Length framing.
         let writer_pending = Arc::clone(&pending);
+        let writer_connected = Arc::clone(&connected);
         tokio::spawn(async move {
             while let Some(msg) = writer_rx.recv().await {
                 if let Err(err) = write_message(&mut writer, &msg).await {
@@ -240,6 +243,7 @@ impl LspClient {
                     break;
                 }
             }
+            writer_connected.store(false, Ordering::Release);
             let mut map = writer_pending.lock().await;
             for (_, (_, tx)) in map.drain() {
                 let _ = tx.send(Err(LspError::Disconnected));
@@ -249,6 +253,7 @@ impl LspClient {
         // Reader task routes responses, server notifications, and server->client requests.
         let reader_pending = Arc::clone(&pending);
         let reader_writer_tx = writer_tx.clone();
+        let reader_connected = Arc::clone(&connected);
         tokio::spawn(async move {
             let mut buf_reader = BufReader::new(reader);
             loop {
@@ -281,6 +286,7 @@ impl LspClient {
                     }
                 }
             }
+            reader_connected.store(false, Ordering::Release);
             let mut map = reader_pending.lock().await;
             for (_, (_, tx)) in map.drain() {
                 let _ = tx.send(Err(LspError::Disconnected));
@@ -289,6 +295,7 @@ impl LspClient {
 
         Self {
             writer_tx,
+            connected,
             pending,
             next_id: AtomicI64::new(1),
             open_docs: Mutex::new(HashMap::new()),
@@ -480,6 +487,9 @@ impl LspClient {
         doc_path: Option<PathBuf>,
         req_timeout: Duration,
     ) -> Result<Value, LspError> {
+        if !self.connected.load(Ordering::Acquire) {
+            return Err(LspError::NotRunning);
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, (doc_path, tx));
@@ -509,6 +519,9 @@ impl LspClient {
     }
 
     pub async fn send_notification(&self, method: &str, params: Value) -> Result<(), LspError> {
+        if !self.connected.load(Ordering::Acquire) {
+            return Err(LspError::NotRunning);
+        }
         let payload = json!({
             "jsonrpc": "2.0",
             "method": method,

@@ -24,6 +24,10 @@ pub enum BuildError {
         "invalid Gradle task '{0}': task names cannot be empty, contain whitespace/control chars, or start with '-'"
     )]
     InvalidTask(String),
+    #[error("Gradle process failed (exit code {code:?}): {detail}")]
+    CommandFailed { code: Option<i32>, detail: String },
+    #[error("operation blocked: {0}")]
+    OperationBusy(String),
     #[error("build process error: {0}")]
     Process(#[from] ProcessError),
     #[error("build cancelled")]
@@ -41,6 +45,12 @@ pub trait BuildEngine: Send + Sync + std::fmt::Debug {
         stream_tx: mpsc::Sender<ProcessStreamLine>,
         cancel: CancellationToken,
     ) -> Result<BuildRecord, BuildError>;
+
+    async fn stop_daemons(
+        &self,
+        project: &Project,
+        cancel: CancellationToken,
+    ) -> Result<String, BuildError>;
 }
 
 /// Real build engine executing the project's Gradle Wrapper through [`ProcessRunner`].
@@ -125,6 +135,52 @@ impl BuildEngine for GradleBuildEngine {
             Err(err) => Err(BuildError::Process(err)),
         }
     }
+
+    async fn stop_daemons(
+        &self,
+        project: &Project,
+        cancel: CancellationToken,
+    ) -> Result<String, BuildError> {
+        let spec = plan_stop_gradle_daemons(project)?;
+        let output = self.runner.run(spec, cancel).await?;
+        if !output.success {
+            let detail = output
+                .stderr
+                .lines()
+                .chain(output.stdout.lines())
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("Gradle wrapper exited unsuccessfully")
+                .to_string();
+            return Err(BuildError::CommandFailed {
+                code: output.exit_code,
+                detail,
+            });
+        }
+
+        let summary = output
+            .stdout
+            .lines()
+            .chain(output.stderr.lines())
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("Gradle Daemon(s) stopped.")
+            .to_string();
+        Ok(summary)
+    }
+}
+
+/// Plan the explicit `ProcessSpec` for invoking `<wrapper> --stop` in the project root.
+pub fn plan_stop_gradle_daemons(project: &Project) -> Result<ProcessSpec, BuildError> {
+    let wrapper = project
+        .gradle_wrapper_path
+        .as_ref()
+        .ok_or_else(|| BuildError::MissingGradleWrapper(project.name.clone()))?;
+
+    Ok(ProcessSpec::new(wrapper)
+        .working_dir(&project.root_path)
+        .arg("--stop")
+        .timeout(Some(std::time::Duration::from_secs(30))))
 }
 
 /// Plan the explicit `ProcessSpec` for invoking a Gradle Wrapper task.
@@ -281,5 +337,165 @@ mod tests {
             plan_gradle_task(&project, "assembleDebug && calc"),
             Err(BuildError::InvalidTask(_))
         ));
+    }
+
+    #[derive(Debug, Default)]
+    struct SpyRunner {
+        specs: std::sync::Mutex<Vec<ProcessSpec>>,
+        inner: droidforge_process::MockProcessRunner,
+    }
+
+    impl SpyRunner {
+        fn new(inner: droidforge_process::MockProcessRunner) -> Self {
+            Self {
+                specs: std::sync::Mutex::new(Vec::new()),
+                inner,
+            }
+        }
+
+        fn recorded(&self) -> Vec<ProcessSpec> {
+            self.specs.lock().expect("spy lock").clone()
+        }
+    }
+
+    #[async_trait]
+    impl ProcessRunner for SpyRunner {
+        async fn run(
+            &self,
+            spec: ProcessSpec,
+            cancel: CancellationToken,
+        ) -> Result<droidforge_process::ProcessOutput, ProcessError> {
+            self.specs.lock().expect("spy lock").push(spec.clone());
+            self.inner.run(spec, cancel).await
+        }
+
+        async fn run_streaming(
+            &self,
+            spec: ProcessSpec,
+            stream_tx: mpsc::Sender<ProcessStreamLine>,
+            cancel: CancellationToken,
+        ) -> Result<droidforge_process::ProcessOutput, ProcessError> {
+            self.specs.lock().expect("spy lock").push(spec.clone());
+            self.inner.run_streaming(spec, stream_tx, cancel).await
+        }
+    }
+
+    fn sample_project(root: &str, wrapper: Option<&str>) -> Project {
+        Project {
+            id: Uuid::new_v4(),
+            name: "SkyDive".to_string(),
+            root_path: PathBuf::from(root),
+            gradle_wrapper_path: wrapper.map(PathBuf::from),
+            language: droidforge_domain::ProjectLanguage::Kotlin,
+            application_id: Some("ai.valen.openskydive".to_string()),
+            compile_sdk: Some(35),
+            min_sdk: Some(26),
+            target_sdk: Some(35),
+            modules: vec![":app".to_string()],
+            last_opened_at: Utc::now(),
+            is_android_project: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_daemons_invokes_windows_wrapper_with_stop_and_working_dir() {
+        let spy = Arc::new(SpyRunner::new(
+            droidforge_process::MockProcessRunner::new().with_stub(
+                &["--stop"],
+                "Stopping Daemon(s)\n1 Daemon stopped\n",
+                "",
+                0,
+            ),
+        ));
+        let engine = GradleBuildEngine::new(spy.clone());
+        let project = sample_project(
+            "D:\\Projects\\SkyDive",
+            Some("D:\\Projects\\SkyDive\\gradlew.bat"),
+        );
+
+        let msg = engine
+            .stop_daemons(&project, CancellationToken::new())
+            .await
+            .expect("stop should succeed");
+        assert!(msg.contains("Stopping Daemon"));
+
+        let specs = spy.recorded();
+        assert_eq!(specs.len(), 1);
+        assert_eq!(
+            specs[0].program,
+            PathBuf::from("D:\\Projects\\SkyDive\\gradlew.bat")
+        );
+        assert_eq!(specs[0].args, vec!["--stop".to_string()]);
+        assert_eq!(
+            specs[0].working_dir.as_deref(),
+            Some(Path::new("D:\\Projects\\SkyDive"))
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_daemons_invokes_unix_wrapper_with_stop_and_working_dir() {
+        let spy = Arc::new(SpyRunner::new(
+            droidforge_process::MockProcessRunner::new().with_stub(
+                &["--stop"],
+                "No Gradle daemons are running.\n",
+                "",
+                0,
+            ),
+        ));
+        let engine = GradleBuildEngine::new(spy.clone());
+        let project = sample_project("/home/dev/skydive", Some("/home/dev/skydive/gradlew"));
+
+        let msg = engine
+            .stop_daemons(&project, CancellationToken::new())
+            .await
+            .expect("stop should succeed on unix wrapper");
+        assert!(msg.contains("No Gradle daemons"));
+
+        let specs = spy.recorded();
+        assert_eq!(specs.len(), 1);
+        assert_eq!(specs[0].program, PathBuf::from("/home/dev/skydive/gradlew"));
+        assert_eq!(specs[0].args, vec!["--stop".to_string()]);
+        assert_eq!(
+            specs[0].working_dir.as_deref(),
+            Some(Path::new("/home/dev/skydive"))
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_daemons_fails_when_wrapper_missing() {
+        let spy = Arc::new(SpyRunner::new(droidforge_process::MockProcessRunner::new()));
+        let engine = GradleBuildEngine::new(spy.clone());
+        let project = sample_project("/home/dev/skydive", None);
+
+        let err = engine
+            .stop_daemons(&project, CancellationToken::new())
+            .await
+            .expect_err("missing wrapper must fail");
+        assert!(matches!(err, BuildError::MissingGradleWrapper(_)));
+        assert!(spy.recorded().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stop_daemons_reports_process_failure() {
+        let spy = Arc::new(SpyRunner::new(
+            droidforge_process::MockProcessRunner::new().with_stub(
+                &["--stop"],
+                "",
+                "FAILURE: Could not connect to daemon",
+                1,
+            ),
+        ));
+        let engine = GradleBuildEngine::new(spy);
+        let project = sample_project("/home/dev/skydive", Some("/home/dev/skydive/gradlew"));
+
+        let err = engine
+            .stop_daemons(&project, CancellationToken::new())
+            .await
+            .expect_err("non-zero exit must error");
+        assert!(matches!(
+            err,
+            BuildError::CommandFailed { code: Some(1), .. }
+        ));
+        assert!(err.to_string().contains("Could not connect to daemon"));
     }
 }

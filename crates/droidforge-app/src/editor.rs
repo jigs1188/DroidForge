@@ -773,7 +773,14 @@ pub fn list_project_files(root: &Path, max_files: usize) -> Vec<PathBuf> {
             if path.is_dir() {
                 if !matches!(
                     name.as_str(),
-                    ".git" | ".gradle" | ".idea" | "build" | "target" | "node_modules"
+                    ".git"
+                        | ".gradle"
+                        | ".idea"
+                        | ".cxx"
+                        | ".kotlin"
+                        | "build"
+                        | "target"
+                        | "node_modules"
                 ) {
                     stack.push(path);
                 }

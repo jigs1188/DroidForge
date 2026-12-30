@@ -12,7 +12,7 @@ DroidForge is a Rust workspace with 15 crates. The desktop UI is built with GPUI
 | `droidforge-adb` | ADB client abstraction, CLI integration, executable discovery and output parsing; includes an explicit mock client for development/tests. |
 | `droidforge-devices` | Device discovery, property enrichment and device lifecycle coordination. |
 | `droidforge-projects` | Android Gradle project inspection and project registry/persistence integration. |
-| `droidforge-build` | Gradle task execution planning, build process lifecycle and artifact discovery. |
+| `droidforge-build` | Gradle task execution planning, build process lifecycle, Gradle `--stop` daemon control, and artifact discovery. |
 | `droidforge-lsp` | Asynchronous JSON-RPC stdio Kotlin Language Server (`kotlin-lsp`) client, framing, and document sync. |
 | `droidforge-sdk` | Android SDK, JDK, Gradle, platform-tools and related environment discovery. |
 | `droidforge-logcat` | Logcat parsing, severity filtering, crash/ANR detection and bounded buffers. |
@@ -56,7 +56,7 @@ External tools are invoked as programs with explicit argument lists rather than 
 Relevant external executables include:
 
 - `adb` for Android device and package operations.
-- Project Gradle Wrapper (`gradlew` / `gradlew.bat`) for builds.
+- Project Gradle Wrapper (`gradlew` / `gradlew.bat`) for builds, dependency resolution (`:dependencies`), and explicit daemon termination (`--stop`). Never uses shell interpolation, `taskkill`, or `pkill`.
 - `scrcpy` for screen mirroring.
 - A platform shell for the integrated PTY terminal.
 

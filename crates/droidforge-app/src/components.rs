@@ -45,6 +45,46 @@ pub fn ide_btn(
         .child(label)
 }
 
+/// Compact bordered secondary IDE button with explicit enabled/disabled state.
+pub fn ide_btn_state(
+    id: impl Into<SharedString>,
+    label: impl Into<String>,
+    enabled: bool,
+    p: Palette,
+    cx: &mut Context<DroidForgeApp>,
+    on_click: impl Fn(&mut DroidForgeApp, &mut Context<DroidForgeApp>) + 'static,
+) -> impl IntoElement {
+    let label = label.into();
+    let el = div()
+        .id(id.into())
+        .h(px(28.0))
+        .px_2p5()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::SM))
+        .bg(if enabled { p.bg_card } else { p.bg_panel })
+        .border_1()
+        .border_color(if enabled { p.border } else { p.border_subtle })
+        .font_family(font::UI)
+        .font_weight(FontWeight::MEDIUM)
+        .text_xs()
+        .text_color(if enabled {
+            p.text_primary
+        } else {
+            p.text_muted
+        });
+    if enabled {
+        el.hover(move |s| s.bg(p.bg_hover).border_color(p.text_muted))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+            .child(label)
+    } else {
+        el.cursor_default().child(label)
+    }
+}
+
 /// Secondary IDE button with a crisp leading SVG icon.
 pub fn ide_icon_btn(
     id: impl Into<SharedString>,
