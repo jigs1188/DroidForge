@@ -1,6 +1,6 @@
 //! GPUI root application state communicating with `CoreHandle` via typed commands/events.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -176,6 +176,8 @@ pub struct DroidForgeApp {
     pub editor_find_query: String,
     pub editor_find_match_idx: usize,
     pub explorer_filter: String,
+    pub explorer_expanded_dirs: HashSet<String>,
+    pub explorer_tree_project_id: Option<Uuid>,
     pub lsp_status: LspServerStatus,
     pub lsp_diagnostics: HashMap<PathBuf, Vec<LspDiagnostic>>,
     pub lsp_completions: Vec<LspCompletionItem>,
@@ -319,6 +321,8 @@ impl DroidForgeApp {
             editor_find_query: String::new(),
             editor_find_match_idx: 0,
             explorer_filter: String::new(),
+            explorer_expanded_dirs: HashSet::new(),
+            explorer_tree_project_id: None,
             lsp_status: LspServerStatus::Stopped,
             lsp_diagnostics: HashMap::new(),
             lsp_completions: Vec::new(),
@@ -503,6 +507,7 @@ impl DroidForgeApp {
 
     pub fn open_project_in_editor(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.selected_project_id = Some(id);
+        self.explorer_tree_project_id = None;
         self.refresh_project_files();
         self.show_left_explorer = true;
         self.show_setup = false;
@@ -518,6 +523,11 @@ impl DroidForgeApp {
             .or_else(|| self.project_files.first())
             .cloned()
         {
+            if let Some(root) = self.active_project().map(|p| p.root_path.clone()) {
+                for anc in crate::editor::ancestor_rel_dirs(&root, &entry_file) {
+                    self.explorer_expanded_dirs.insert(anc);
+                }
+            }
             let _ = self.editor.open_file(entry_file);
             self.editor_scroll_line = 0;
         }
@@ -1328,16 +1338,40 @@ impl DroidForgeApp {
     }
 
     pub fn refresh_project_files(&mut self) {
-        if let Some(root) = self.active_project().map(|p| p.root_path.clone()) {
+        if let Some((proj_id, root)) = self.active_project().map(|p| (p.id, p.root_path.clone())) {
             self.project_files = crate::editor::list_project_files(&root, 600);
+            if self.explorer_tree_project_id != Some(proj_id) {
+                self.explorer_tree_project_id = Some(proj_id);
+                self.explorer_expanded_dirs =
+                    crate::editor::default_expanded_explorer_dirs(&root, &self.project_files);
+            }
         } else {
             self.project_files.clear();
+            self.explorer_tree_project_id = None;
+            self.explorer_expanded_dirs.clear();
         }
+    }
+
+    pub fn toggle_explorer_dir(&mut self, rel_path: String, cx: &mut Context<Self>) {
+        if !self.explorer_expanded_dirs.remove(&rel_path) {
+            self.explorer_expanded_dirs.insert(rel_path);
+        }
+        cx.notify();
+    }
+
+    pub fn collapse_all_explorer_dirs(&mut self, cx: &mut Context<Self>) {
+        self.explorer_expanded_dirs.clear();
+        cx.notify();
     }
 
     pub fn open_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         match self.editor.open_file(path.clone()) {
             Ok(()) => {
+                if let Some(root) = self.active_project().map(|p| p.root_path.clone()) {
+                    for anc in crate::editor::ancestor_rel_dirs(&root, &path) {
+                        self.explorer_expanded_dirs.insert(anc);
+                    }
+                }
                 self.active_section = NavSection::Inspector;
                 self.editor_scroll_line = 0;
                 self.lsp_completion_open = false;

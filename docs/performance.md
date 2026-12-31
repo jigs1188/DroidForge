@@ -8,13 +8,13 @@ The release Windows executable built from the workspace (`target/release/droidfo
 
 | Property | Measurement |
 |---|---:|
-| File size | 24,021,504 bytes |
-| Binary size | 22.91 MiB (24.02 MB) |
+| File size | 24,131,584 bytes |
+| Binary size | 23.01 MiB (24.13 MB) |
 | Format | PE32+ |
 | Architecture | x86-64 |
 | Windows subsystem | GUI (Windows) |
 | Authenticode signature | Unsigned (portable `.exe`) |
-| SHA-256 | `24EFB910EAC22712E7C4ECEBF107B5E3CC15943015F7AE982368400127FDA34D` |
+| SHA-256 | `B24B77473C7D6CD2479E5602CE70D99E4DA28BF07ABCDB4CC3C170F70D813DD2` |
 
 This is a portable standalone executable containing bundled `Manrope` and `JetBrains Mono` TrueType fonts, bundled SQLite (`rusqlite`), and GPU-accelerated `gpui` 0.3.0.
 
@@ -24,21 +24,21 @@ Measured on **Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz · 19.8 GB RAM · Micros
 
 | Metric | Result | Method / Sample Breakdown |
 |---|---:|---|
-| Time to first visible window (median) | **681.9 ms** | `scripts/measure-startup.ps1` (1 warm-up + 5 runs) |
-| Time to first visible window (mean) | **725.4 ms** | Samples: `656.5`, `884.9`, `681.9`, `672.3`, `731.2` ms |
-| Idle Working Set (Welcome) | **65.07 MiB** | `Process.WorkingSet64` ~1.5 s after launch |
-| Idle Private Memory (Welcome) | **31.51 MiB** | `Process.PrivateMemorySize64` ~1.5 s after launch |
-| Idle Working Set (IDE `--ide`) | **64.42 MiB** | `Process.WorkingSet64` ~1.5 s after launch |
-| Idle Private Memory (IDE `--ide`) | **31.30 MiB** | `Process.PrivateMemorySize64` ~1.5 s after launch |
+| Time to first visible window (median) | **679.4 ms** | `scripts/measure-startup.ps1` (1 warm-up + 5 runs) |
+| Time to first visible window (mean) | **713.0 ms** | Samples: `803.2`, `659.8`, `672.9`, `749.9`, `679.4` ms |
+| Idle Working Set (Welcome) | **65.14 MiB** | `Process.WorkingSet64` ~1.5 s after launch |
+| Idle Private Memory (Welcome) | **31.36 MiB** | `Process.PrivateMemorySize64` ~1.5 s after launch |
+| Idle Working Set (IDE `--ide`) | **67.97 MiB** | `Process.WorkingSet64` ~1.5 s after launch |
+| Idle Private Memory (IDE `--ide`) | **34.14 MiB** | `Process.PrivateMemorySize64` ~1.5 s after launch |
 
 ## Direct local footprint comparison (same Windows machine)
 
 | Software / Binary | Measured Path | File / Directory Size | Relative Footprint |
 |---|---|---:|---|
-| **DroidForge (`droidforge.exe`)** | `target\release\droidforge.exe` | **22.91 MiB** (`24,021,504 bytes`) | **1× baseline** |
-| **Android Studio (`251.26094.121.0-AI`)** | Standard local install dir | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes`, `2,819` files) | DroidForge is **136.9× smaller** |
-| **Android `platform-tools` folder** | `%LOCALAPPDATA%\Android\Sdk\platform-tools` | **17.05 MiB** (`17,876,259 bytes`) | Only **+5.86 MiB** larger than `platform-tools` |
-| **Standalone `adb.exe` (`1.0.41 / 37.0.3`)** | `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` | **8.26 MiB** (`8,659,608 bytes`) | DroidForge is **2.77× `adb.exe`** (daemon idle: `14.66 MiB` WS / `3.74 MiB` Private) |
+| **DroidForge (`droidforge.exe`)** | `target\release\droidforge.exe` | **23.01 MiB** (`24,131,584 bytes`) | **1× baseline** |
+| **Android Studio (`251.26094.121.0-AI`)** | Standard local install dir | **3,136.64 MiB / 3.06 GiB** (`3,289,010,007 bytes`, `2,819` files) | DroidForge is **136.3× smaller** |
+| **Android `platform-tools` folder** | `%LOCALAPPDATA%\Android\Sdk\platform-tools` | **17.05 MiB** (`17,876,259 bytes`) | Only **+5.96 MiB** larger than `platform-tools` |
+| **Standalone `adb.exe` (`1.0.41 / 37.0.3`)** | `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` | **8.26 MiB** (`8,659,608 bytes`) | DroidForge is **2.79× `adb.exe`** (daemon idle: `14.66 MiB` WS / `3.74 MiB` Private) |
 
 ## Startup measurement
 

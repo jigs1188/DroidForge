@@ -19,6 +19,7 @@ use crate::components::{
     droid_forge_mark, empty_hint, file_type_badge, keycap, kv_row, project_monogram,
     studio_input_box,
 };
+use crate::editor::build_explorer_tree_rows;
 use crate::icons;
 use crate::state::{BottomTab, DroidForgeApp, FormField, RightTab};
 use crate::theme::{Palette, font, radius};
@@ -799,6 +800,16 @@ fn render_project_explorer(
                         )
                         .child(
                             div()
+                                .id("exp-fold")
+                                .cursor_pointer()
+                                .hover(move |s| s.text_color(p.text_primary))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.collapse_all_explorer_dirs(cx);
+                                }))
+                                .child("Collapse"),
+                        )
+                        .child(
+                            div()
                                 .id("exp-narrow")
                                 .cursor_pointer()
                                 .hover(move |s| s.text_color(p.text_primary))
@@ -847,19 +858,13 @@ fn render_project_explorer(
                 .gap_0p5()
                 .overflow_y_scroll()
                 .children({
-                    let filter_q = app.explorer_filter.trim().to_lowercase();
-                    let filtered: Vec<_> = app
-                        .project_files
-                        .iter()
-                        .filter(|path| {
-                            if filter_q.is_empty() {
-                                return true;
-                            }
-                            path.to_string_lossy().to_lowercase().contains(&filter_q)
-                        })
-                        .take(500)
-                        .collect();
-                    if filtered.is_empty() {
+                    let rows = build_explorer_tree_rows(
+                        project_root.as_deref(),
+                        &app.project_files,
+                        &app.explorer_expanded_dirs,
+                        &app.explorer_filter,
+                    );
+                    if rows.is_empty() {
                         vec![
                             empty_hint(
                                 if app.project_files.is_empty() {
@@ -872,100 +877,189 @@ fn render_project_explorer(
                             .into_any_element(),
                         ]
                     } else {
-                        filtered
-                            .into_iter()
+                        rows.into_iter()
                             .enumerate()
-                            .map(|(i, path)| {
-                                let (badge, badge_color) = file_type_badge(path, p);
-                                let rel = project_root
-                                    .as_ref()
-                                    .and_then(|r| path.strip_prefix(r).ok())
-                                    .unwrap_or(path.as_path());
-                                let file_name = rel
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| rel.to_string_lossy().to_string());
-                                let short_dir = rel
-                                    .parent()
-                                    .and_then(|d| d.file_name())
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .unwrap_or_default();
-                                let path_owned = path.clone();
-                                let is_open = app
-                                    .editor
-                                    .active_tab()
-                                    .map(|t| t.path == *path)
-                                    .unwrap_or(false);
-                                div()
-                                    .id(SharedString::from(format!("sb-file-{i}")))
-                                    .h(px(26.0))
-                                    .px_2()
-                                    .flex_none()
-                                    .rounded(px(4.0))
-                                    .overflow_hidden()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .bg(if is_open { p.bg_active } else { p.bg_sidebar })
-                                    .hover(move |s| {
-                                        s.bg(if is_open { p.bg_active } else { p.bg_hover })
-                                    })
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_project_file_in_window(
-                                            path_owned.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(
+                            .map(|(i, row)| {
+                                let indent_guides = (0..row.depth).map(|_| {
+                                    div()
+                                        .w(px(12.0))
+                                        .h_full()
+                                        .flex_none()
+                                        .border_l_1()
+                                        .border_color(p.border_subtle)
+                                });
+
+                                if row.is_dir {
+                                    let rel_owned = row.rel_path.clone();
+                                    let chevron_icon = if row.expanded {
+                                        icons::CHEVRON_DOWN
+                                    } else {
+                                        icons::CHEVRON_RIGHT
+                                    };
+                                    let folder_icon = if row.expanded {
+                                        icons::FOLDER_OPEN
+                                    } else {
+                                        icons::FOLDER
+                                    };
+                                    let folder_tint = match row.name.as_str() {
+                                        "app" | "android" | "client" => p.accent,
+                                        "gradle" | "res" => p.warning,
+                                        _ => p.text_secondary,
+                                    };
+                                    div()
+                                        .id(SharedString::from(format!("sb-dir-{i}")))
+                                        .h(px(24.0))
+                                        .px_1p5()
+                                        .flex_none()
+                                        .rounded(px(4.0))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1p5()
+                                        .bg(p.bg_sidebar)
+                                        .hover(move |s| s.bg(p.bg_hover))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_explorer_dir(rel_owned.clone(), cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .overflow_hidden()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_1()
+                                                .children(indent_guides)
+                                                .child(icons::icon(
+                                                    chevron_icon,
+                                                    11.0,
+                                                    p.text_muted,
+                                                ))
+                                                .child(icons::icon(
+                                                    folder_icon,
+                                                    13.0,
+                                                    folder_tint,
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .font_family(font::UI)
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_size(px(11.5))
+                                                        .text_color(p.text_primary)
+                                                        .child(row.name),
+                                                ),
+                                        )
+                                        .when(!row.expanded, |el| {
+                                            el.child(
                                                 div()
-                                                    .w(px(20.0))
                                                     .flex_none()
                                                     .font_family(font::MONO)
                                                     .text_size(px(9.5))
-                                                    .text_color(badge_color)
-                                                    .child(badge),
+                                                    .text_color(p.text_muted)
+                                                    .child(format!("{}", row.file_count)),
                                             )
-                                            .child(
+                                        })
+                                        .into_any_element()
+                                } else {
+                                    let (badge, badge_color) =
+                                        file_type_badge(&row.full_path, p);
+                                    let path_owned = row.full_path.clone();
+                                    let open_tab =
+                                        app.editor.tabs.iter().find(|t| t.path == row.full_path);
+                                    let is_active = app
+                                        .editor
+                                        .active_tab()
+                                        .is_some_and(|t| t.path == row.full_path);
+                                    let is_dirty = open_tab.is_some_and(|t| t.is_dirty);
+
+                                    div()
+                                        .id(SharedString::from(format!("sb-file-{i}")))
+                                        .h(px(24.0))
+                                        .px_1p5()
+                                        .flex_none()
+                                        .rounded(px(4.0))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1p5()
+                                        .bg(if is_active {
+                                            p.bg_active
+                                        } else {
+                                            p.bg_sidebar
+                                        })
+                                        .hover(move |s| {
+                                            s.bg(if is_active {
+                                                p.bg_active
+                                            } else {
+                                                p.bg_hover
+                                            })
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_project_file_in_window(
+                                                path_owned.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .overflow_hidden()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_1()
+                                                .children(indent_guides)
+                                                .child(div().w(px(11.0)).flex_none())
+                                                .child(
+                                                    div()
+                                                        .w(px(20.0))
+                                                        .flex_none()
+                                                        .font_family(font::MONO)
+                                                        .text_size(px(9.5))
+                                                        .text_color(badge_color)
+                                                        .child(badge),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .font_family(font::MONO)
+                                                        .text_size(px(11.0))
+                                                        .text_color(if is_active {
+                                                            p.text_primary
+                                                        } else {
+                                                            p.text_secondary
+                                                        })
+                                                        .child(row.name),
+                                                ),
+                                        )
+                                        .when(is_dirty, |el| {
+                                            el.child(
                                                 div()
-                                                    .min_w_0()
-                                                    .whitespace_nowrap()
-                                                    .text_ellipsis()
-                                                    .font_family(font::MONO)
-                                                    .text_size(px(11.0))
-                                                    .text_color(if is_open {
-                                                        p.text_primary
-                                                    } else {
-                                                        p.text_secondary
-                                                    })
-                                                    .child(file_name),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .max_w(px(72.0))
-                                            .flex_none()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .font_family(font::MONO)
-                                            .text_size(px(9.5))
-                                            .text_color(p.text_muted)
-                                            .child(short_dir),
-                                    )
-                                    .into_any_element()
+                                                    .w(px(6.0))
+                                                    .h(px(6.0))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .bg(p.accent),
+                                            )
+                                        })
+                                        .into_any_element()
+                                }
                             })
                             .collect()
                     }

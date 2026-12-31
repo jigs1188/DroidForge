@@ -1,6 +1,7 @@
 //! Code editor state abstraction with syntax tokenization, tabs, dirty tracking,
 //! UTF-8-safe cursor/selection editing primitives, undo/redo stacks, and find/replace.
 
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -911,6 +912,202 @@ pub fn list_project_files(root: &Path, max_files: usize) -> Vec<PathBuf> {
     results
 }
 
+/// Flattened visual row for the VS Code-style collapsible folder tree in the sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileTreeRow {
+    pub depth: usize,
+    pub name: String,
+    pub rel_path: String,
+    pub is_dir: bool,
+    pub expanded: bool,
+    pub full_path: PathBuf,
+    pub file_count: usize,
+}
+
+#[derive(Default)]
+struct FileTreeNode {
+    subdirs: BTreeMap<String, FileTreeNode>,
+    files: Vec<(String, String, PathBuf)>,
+}
+
+impl FileTreeNode {
+    fn total_files(&self) -> usize {
+        self.files.len() + self.subdirs.values().map(Self::total_files).sum::<usize>()
+    }
+}
+
+/// Compute normalized forward-slash relative path segments for `file` under `root`.
+pub fn ancestor_rel_dirs(root: &Path, file: &Path) -> Vec<String> {
+    let Ok(rel) = file.strip_prefix(root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut acc = String::new();
+    if let Some(parent) = rel.parent() {
+        for comp in parent.components() {
+            let seg = comp.as_os_str().to_string_lossy();
+            if seg.is_empty() {
+                continue;
+            }
+            if !acc.is_empty() {
+                acc.push('/');
+            }
+            acc.push_str(&seg);
+            out.push(acc.clone());
+        }
+    }
+    out
+}
+
+/// Seed sensible initial expanded folders: root source folders + path to the entry file,
+/// leaving secondary trees (`res/`, tests, plugin wrappers) collapsed by default.
+pub fn default_expanded_explorer_dirs(root: &Path, files: &[PathBuf]) -> HashSet<String> {
+    let mut expanded = HashSet::new();
+    for file in files {
+        if let Ok(rel) = file.strip_prefix(root)
+            && let Some(first) = rel.components().next()
+        {
+            let name = first.as_os_str().to_string_lossy().to_string();
+            if matches!(name.as_str(), "app" | "client" | "src" | "gradle") {
+                expanded.insert(name);
+            }
+        }
+    }
+    if let Some(entry) = files.iter().find(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "MainActivity.kt" || n == "MainActivity.java" || n == "App.jsx")
+    }) {
+        for anc in ancestor_rel_dirs(root, entry) {
+            expanded.insert(anc);
+        }
+    } else if let Some(first) = files.first() {
+        for anc in ancestor_rel_dirs(root, first) {
+            expanded.insert(anc);
+        }
+    }
+    expanded
+}
+
+/// Build an ordered list of VS Code-style tree rows (folders first, single-child folder compaction).
+pub fn build_explorer_tree_rows(
+    project_root: Option<&Path>,
+    files: &[PathBuf],
+    expanded_dirs: &HashSet<String>,
+    filter_query: &str,
+) -> Vec<FileTreeRow> {
+    let q = filter_query.trim().to_lowercase();
+    let force_expand = !q.is_empty();
+    let mut tree = FileTreeNode::default();
+
+    for path in files {
+        let rel = project_root
+            .and_then(|r| path.strip_prefix(r).ok())
+            .unwrap_or(path.as_path());
+        let rel_norm = rel.to_string_lossy().replace('\\', "/");
+        if force_expand && !rel_norm.to_lowercase().contains(&q) {
+            continue;
+        }
+        let parts: Vec<String> = rel_norm
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect();
+        let Some((file_name, dir_parts)) = parts.split_last() else {
+            continue;
+        };
+        let mut node = &mut tree;
+        for dir in dir_parts {
+            node = node.subdirs.entry(dir.clone()).or_default();
+        }
+        node.files.push((file_name.clone(), rel_norm, path.clone()));
+    }
+
+    let mut rows = Vec::new();
+    let root_base = project_root.unwrap_or_else(|| Path::new(""));
+    flatten_tree_node(
+        &tree,
+        root_base,
+        "",
+        0,
+        expanded_dirs,
+        force_expand,
+        &mut rows,
+    );
+    rows
+}
+
+fn flatten_tree_node(
+    node: &FileTreeNode,
+    project_root: &Path,
+    parent_rel: &str,
+    depth: usize,
+    expanded_dirs: &HashSet<String>,
+    force_expand: bool,
+    out: &mut Vec<FileTreeRow>,
+) {
+    let mut subdirs: Vec<(&String, &FileTreeNode)> = node.subdirs.iter().collect();
+    subdirs.sort_by_key(|(name, _)| name.to_lowercase());
+
+    for (dir_name, child) in subdirs {
+        // VS Code-style compactFolders: merge single-subdir chains that hold no direct files.
+        let mut compacted_name = dir_name.clone();
+        let mut compacted_rel = if parent_rel.is_empty() {
+            dir_name.clone()
+        } else {
+            format!("{parent_rel}/{dir_name}")
+        };
+        let mut cur = child;
+        while cur.files.is_empty() && cur.subdirs.len() == 1 {
+            if let Some((next_name, next_node)) = cur.subdirs.iter().next() {
+                compacted_name.push('/');
+                compacted_name.push_str(next_name);
+                compacted_rel.push('/');
+                compacted_rel.push_str(next_name);
+                cur = next_node;
+            } else {
+                break;
+            }
+        }
+
+        let is_expanded = force_expand || expanded_dirs.contains(&compacted_rel);
+        out.push(FileTreeRow {
+            depth,
+            name: compacted_name,
+            rel_path: compacted_rel.clone(),
+            is_dir: true,
+            expanded: is_expanded,
+            full_path: project_root.join(&compacted_rel),
+            file_count: cur.total_files(),
+        });
+        if is_expanded {
+            flatten_tree_node(
+                cur,
+                project_root,
+                &compacted_rel,
+                depth + 1,
+                expanded_dirs,
+                force_expand,
+                out,
+            );
+        }
+    }
+
+    let mut files = node.files.clone();
+    files.sort_by_key(|(name, _, _)| name.to_lowercase());
+    for (file_name, rel_path, full_path) in files {
+        out.push(FileTreeRow {
+            depth,
+            name: file_name,
+            rel_path,
+            is_dir: false,
+            expanded: false,
+            full_path,
+            file_count: 1,
+        });
+    }
+}
+
 fn lsp_pos_to_byte(text: &str, line: u32, character: u32) -> usize {
     let mut cur_line: u32 = 0;
     let mut cur_utf16: u32 = 0;
@@ -1148,5 +1345,51 @@ mod tests {
                 .any(|p| p.contains("/dist/") || p.contains("/assets/public/"))
         );
         Ok(())
+    }
+
+    #[test]
+    fn builds_vscode_compact_folder_tree_with_expand_collapse_and_filter() {
+        let root = Path::new("/proj");
+        let files = vec![
+            root.join("package.json"),
+            root.join("README.md"),
+            root.join("client/package.json"),
+            root.join("client/android/app/src/main/java/app/whisper/MainActivity.java"),
+            root.join("client/android/app/build.gradle"),
+            root.join("client/src/App.jsx"),
+            root.join("client/src/components/Decoy.jsx"),
+            root.join("server/index.js"),
+        ];
+        let expanded = default_expanded_explorer_dirs(root, &files);
+        let rows = build_explorer_tree_rows(Some(root), &files, &expanded, "");
+
+        // Top folder `client` is expanded -> shows `android` and `src` folders cleanly
+        assert!(
+            rows.iter()
+                .any(|r| r.is_dir && r.name == "client" && r.depth == 0 && r.expanded)
+        );
+        // Single-child directory chain is compacted into one clean VS Code folder row!
+        assert!(
+            rows.iter()
+                .any(|r| r.is_dir && r.name == "src/main/java/app/whisper")
+        );
+        // Active entry file `MainActivity.java` is visible at the leaf
+        assert!(
+            rows.iter()
+                .any(|r| !r.is_dir && r.name == "MainActivity.java")
+        );
+        // Unrelated `server` stays collapsed by default
+        assert!(
+            rows.iter()
+                .any(|r| r.is_dir && r.name == "server" && !r.expanded)
+        );
+        assert!(!rows.iter().any(|r| !r.is_dir && r.name == "index.js"));
+        // Collapsing `client/src` hides `components/Decoy.jsx` when unfiltered
+        assert!(!rows.iter().any(|r| !r.is_dir && r.name == "Decoy.jsx"));
+
+        // Non-empty filter auto-expands matching branches
+        let filtered = build_explorer_tree_rows(Some(root), &files, &HashSet::new(), "decoy");
+        assert!(filtered.iter().any(|r| !r.is_dir && r.name == "Decoy.jsx"));
+        assert!(filtered.iter().all(|r| r.is_dir || r.name == "Decoy.jsx"));
     }
 }
