@@ -124,6 +124,7 @@ pub fn render(
         }))
         .child(
             div()
+                .id("devices-scroll")
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
@@ -135,7 +136,7 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .overflow_hidden()
+                .overflow_y_scroll()
                 .children(if app.devices.is_empty() {
                     vec![
                         div()

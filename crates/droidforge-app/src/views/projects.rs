@@ -69,7 +69,9 @@ pub fn render(
         )
         .child(
             div()
+                .id("projects-scroll")
                 .flex_1()
+                .min_h_0()
                 .p_3()
                 .rounded(px(radius::CARD))
                 .bg(p.bg_sidebar)
@@ -78,6 +80,7 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .gap_2()
+                .overflow_y_scroll()
                 .children(if app.projects.is_empty() {
                     vec![
                         div()

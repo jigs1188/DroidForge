@@ -250,8 +250,10 @@ pub fn render(
                 .overflow_hidden()
                 .child(
                     div()
+                        .id("bld-diag-scroll")
                         .flex_1()
                         .min_w_0()
+                        .min_h_0()
                         .p_3()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
@@ -260,7 +262,7 @@ pub fn render(
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .overflow_hidden()
+                        .overflow_y_scroll()
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -302,8 +304,10 @@ pub fn render(
                 )
                 .child(
                     div()
+                        .id("bld-diag-scroll")
                         .flex_1()
                         .min_w_0()
+                        .min_h_0()
                         .p_3()
                         .rounded(px(radius::CARD))
                         .bg(p.bg_sidebar)
@@ -312,7 +316,7 @@ pub fn render(
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .overflow_hidden()
+                        .overflow_y_scroll()
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)

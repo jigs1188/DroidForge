@@ -13,6 +13,8 @@ pub enum EditorLanguage {
     Json,
     Toml,
     Gradle,
+    JavaScript,
+    Web,
     PlainText,
 }
 
@@ -30,12 +32,16 @@ impl EditorLanguage {
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or_default()
+            .to_lowercase()
+            .as_str()
         {
             "kt" | "kts" => Self::Kotlin,
             "java" => Self::Java,
             "xml" => Self::Xml,
             "json" => Self::Json,
             "toml" => Self::Toml,
+            "js" | "jsx" | "ts" | "tsx" | "mjs" => Self::JavaScript,
+            "css" | "html" => Self::Web,
             _ => Self::PlainText,
         }
     }
@@ -47,6 +53,8 @@ impl EditorLanguage {
             Self::Xml => "xml",
             Self::Json => "json",
             Self::Toml => "toml",
+            Self::JavaScript => "javascript",
+            Self::Web => "html",
             Self::PlainText => "plaintext",
         }
     }
@@ -59,6 +67,8 @@ impl EditorLanguage {
             Self::Json => "JSON",
             Self::Toml => "TOML",
             Self::Gradle => "Gradle",
+            Self::JavaScript => "JS / TS",
+            Self::Web => "Web",
             Self::PlainText => "Plain Text",
         }
     }
@@ -145,6 +155,34 @@ pub fn tokenize_line(line: &str, lang: EditorLanguage) -> Vec<SyntaxToken> {
             "false",
             "null",
         ],
+        EditorLanguage::JavaScript => &[
+            "import",
+            "export",
+            "from",
+            "default",
+            "const",
+            "let",
+            "var",
+            "function",
+            "return",
+            "async",
+            "await",
+            "if",
+            "else",
+            "for",
+            "while",
+            "switch",
+            "case",
+            "break",
+            "try",
+            "catch",
+            "class",
+            "new",
+            "true",
+            "false",
+            "null",
+            "undefined",
+        ],
         EditorLanguage::Toml | EditorLanguage::Json => &["true", "false", "null"],
         _ => &[],
     };
@@ -152,7 +190,18 @@ pub fn tokenize_line(line: &str, lang: EditorLanguage) -> Vec<SyntaxToken> {
     let mut tokens = Vec::new();
     let mut chars = line.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
-        if ch == '"' {
+        if ch == '"'
+            || (ch == '\''
+                && matches!(
+                    lang,
+                    EditorLanguage::JavaScript
+                        | EditorLanguage::Gradle
+                        | EditorLanguage::Toml
+                        | EditorLanguage::Web
+                ))
+            || (ch == '`' && lang == EditorLanguage::JavaScript)
+        {
+            let quote = ch;
             let start = idx;
             let mut end = idx + ch.len_utf8();
             let mut escaped = false;
@@ -166,7 +215,7 @@ pub fn tokenize_line(line: &str, lang: EditorLanguage) -> Vec<SyntaxToken> {
                     escaped = true;
                     continue;
                 }
-                if next_ch == '"' {
+                if next_ch == quote {
                     break;
                 }
             }
@@ -470,6 +519,33 @@ impl EditorTab {
         (line, col)
     }
 
+    /// Move cursor directly to a zero-based `(line, char_col)` position, clamping cleanly.
+    pub fn set_cursor_line_col(&mut self, target_line: usize, target_col: usize) {
+        let mut cur_line = 0usize;
+        let mut line_start = 0usize;
+        for (i, b) in self.content.bytes().enumerate() {
+            if cur_line == target_line {
+                line_start = i;
+                break;
+            }
+            if b == b'\n' {
+                cur_line += 1;
+                line_start = i + 1;
+            }
+        }
+        let line_end = self.content[line_start..]
+            .find('\n')
+            .map(|o| line_start + o)
+            .unwrap_or(self.content.len());
+        let byte_pos = self.content[line_start..line_end]
+            .char_indices()
+            .nth(target_col)
+            .map(|(o, _)| line_start + o)
+            .unwrap_or(line_end);
+        self.cursor = byte_pos;
+        self.selection_anchor = None;
+    }
+
     pub fn move_left(&mut self, extend_selection: bool) {
         self.selection_anchor = if extend_selection {
             self.selection_anchor.or(Some(self.cursor))
@@ -771,36 +847,67 @@ pub fn list_project_files(root: &Path, max_files: usize) -> Vec<PathBuf> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             if path.is_dir() {
-                if !matches!(
-                    name.as_str(),
-                    ".git"
-                        | ".gradle"
-                        | ".idea"
-                        | ".cxx"
-                        | ".kotlin"
-                        | "build"
-                        | "target"
-                        | "node_modules"
-                ) {
+                let is_generated_public =
+                    name == "public" && dir.file_name().and_then(|n| n.to_str()) == Some("assets");
+                if !is_generated_public
+                    && !matches!(
+                        name.as_str(),
+                        ".git"
+                            | ".gradle"
+                            | ".idea"
+                            | ".cxx"
+                            | ".kotlin"
+                            | ".impeccable"
+                            | "build"
+                            | "dist"
+                            | "out"
+                            | "target"
+                            | "node_modules"
+                    )
+                {
                     stack.push(path);
                 }
-            } else if matches!(
-                EditorLanguage::from_path(&path),
-                EditorLanguage::Kotlin
-                    | EditorLanguage::Java
-                    | EditorLanguage::Xml
-                    | EditorLanguage::Json
-                    | EditorLanguage::Toml
-                    | EditorLanguage::Gradle
-            ) {
-                results.push(path);
-                if results.len() >= max_files {
-                    break;
+            } else {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let include =
+                    !matches!(EditorLanguage::from_path(&path), EditorLanguage::PlainText)
+                        || matches!(ext.as_str(), "md" | "properties" | "pro");
+                if include {
+                    results.push(path);
+                    if results.len() >= max_files {
+                        break;
+                    }
                 }
             }
         }
     }
-    results.sort();
+    results.sort_by_key(|p| {
+        let s = p.to_string_lossy().to_lowercase();
+        let rank = if s.ends_with("mainactivity.kt") || s.ends_with("mainactivity.java") {
+            0u8
+        } else if s.ends_with("app.jsx")
+            || s.ends_with("app.tsx")
+            || s.contains("src\\main\\")
+            || s.contains("src/main/")
+        {
+            if s.contains("\\res\\") || s.contains("/res/") {
+                4
+            } else {
+                1
+            }
+        } else if s.ends_with(".gradle.kts") || s.ends_with(".gradle") {
+            2
+        } else if s.contains("\\src\\") || s.contains("/src/") {
+            3
+        } else {
+            5
+        };
+        (rank, s)
+    });
     results
 }
 
@@ -967,5 +1074,79 @@ mod tests {
         )]);
         assert!(!tab.content.contains("java.util.Date"));
         assert!(tab.content.starts_with("fun main()"));
+    }
+
+    #[test]
+    fn sets_cursor_by_line_and_column_and_detects_web_languages() {
+        let mut tab = sample_tab("import App\nfunction demo() {\n  return 1\n}");
+        tab.set_cursor_line_col(1, 8);
+        assert_eq!(tab.cursor_line_col(), (2, 9));
+        tab.set_cursor_line_col(99, 999);
+        assert_eq!(tab.cursor_line_col(), (4, 2));
+
+        assert_eq!(
+            EditorLanguage::from_path(Path::new("client/src/App.jsx")),
+            EditorLanguage::JavaScript
+        );
+        assert_eq!(
+            EditorLanguage::from_path(Path::new("client/src/index.css")),
+            EditorLanguage::Web
+        );
+        let tokens = tokenize_line("export const x = 'ok'", EditorLanguage::JavaScript);
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.kind == SyntaxTokenKind::Keyword && t.text == "export")
+        );
+        assert!(tokens.iter().any(|t| t.kind == SyntaxTokenKind::StringLit));
+    }
+
+    #[test]
+    fn lists_project_files_prioritizing_sources_and_skipping_generated_assets()
+    -> std::io::Result<()> {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(1);
+        let tmp = std::env::temp_dir().join(format!("df_editor_files_{unique}"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("client/src"))?;
+        std::fs::create_dir_all(tmp.join("client/dist"))?;
+        std::fs::create_dir_all(tmp.join("client/android/app/src/main/assets/public"))?;
+        std::fs::create_dir_all(tmp.join("client/android/app/src/main/java/app"))?;
+
+        std::fs::write(
+            tmp.join("client/src/App.jsx"),
+            "export default function App() {}",
+        )?;
+        std::fs::write(
+            tmp.join("client/android/app/src/main/java/app/MainActivity.java"),
+            "class MainActivity {}",
+        )?;
+        std::fs::write(tmp.join("client/dist/bundle.js"), "console.log(1)")?;
+        std::fs::write(
+            tmp.join("client/android/app/src/main/assets/public/chunk.js"),
+            "console.log(2)",
+        )?;
+
+        let files = list_project_files(&tmp, 100);
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        let paths: Vec<String> = files
+            .iter()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert!(
+            paths
+                .first()
+                .is_some_and(|p| p.ends_with("MainActivity.java"))
+        );
+        assert!(paths.iter().any(|p| p.ends_with("client/src/App.jsx")));
+        assert!(
+            !paths
+                .iter()
+                .any(|p| p.contains("/dist/") || p.contains("/assets/public/"))
+        );
+        Ok(())
     }
 }

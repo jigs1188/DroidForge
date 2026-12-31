@@ -89,10 +89,11 @@ pub fn render(
         .child(
             // Right settings body
             div()
+                .id("settings-scroll")
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .overflow_hidden()
+                .overflow_y_scroll()
                 .p_4()
                 .rounded_sm()
                 .bg(p.bg_panel)

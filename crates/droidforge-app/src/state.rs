@@ -13,7 +13,7 @@ use droidforge_domain::{
     NewProjectRequest, OutputLogLine, OutputSeverity, Project, StreamingSession, SystemReadiness,
     ThemeMode,
 };
-use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent};
+use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, ScrollDelta, ScrollEvent, Window};
 use uuid::Uuid;
 
 use crate::editor::EditorWorkspace;
@@ -137,6 +137,8 @@ pub enum FormField {
     NewProjectParentDir,
     CommandPaletteSearch,
     KotlinLspPath,
+    ExplorerFilter,
+    EditorFind,
 }
 
 /// Root view state owned by GPUI.
@@ -169,6 +171,11 @@ pub struct DroidForgeApp {
     pub editor: EditorWorkspace,
     pub editor_focus_handle: FocusHandle,
     pub editor_scroll_line: usize,
+    pub editor_scroll_accum_y: f32,
+    pub editor_find_open: bool,
+    pub editor_find_query: String,
+    pub editor_find_match_idx: usize,
+    pub explorer_filter: String,
     pub lsp_status: LspServerStatus,
     pub lsp_diagnostics: HashMap<PathBuf, Vec<LspDiagnostic>>,
     pub lsp_completions: Vec<LspCompletionItem>,
@@ -307,6 +314,11 @@ impl DroidForgeApp {
             editor: EditorWorkspace::default(),
             editor_focus_handle: cx.focus_handle(),
             editor_scroll_line: 0,
+            editor_scroll_accum_y: 0.0,
+            editor_find_open: false,
+            editor_find_query: String::new(),
+            editor_find_match_idx: 0,
+            explorer_filter: String::new(),
             lsp_status: LspServerStatus::Stopped,
             lsp_diagnostics: HashMap::new(),
             lsp_completions: Vec::new(),
@@ -817,6 +829,16 @@ impl DroidForgeApp {
             None
         };
         if let Some((path, text)) = saved_info {
+            let msg = format!("Saved {}", path.display());
+            if self.output_lines.len() >= MAX_OUTPUT_LINES {
+                self.output_lines.pop_front();
+            }
+            self.output_lines.push_back(OutputLogLine {
+                timestamp: chrono::Utc::now(),
+                source: "editor".to_string(),
+                severity: OutputSeverity::Success,
+                message: msg,
+            });
             self.send(AppCommand::LspDidSave {
                 path: path.clone(),
                 text,
@@ -848,10 +870,14 @@ impl DroidForgeApp {
     }
 
     pub fn handle_editor_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.active_form_field.is_some() {
+            return;
+        }
         let ks = &event.keystroke;
         let cmd = ks.modifiers.control || ks.modifiers.platform;
         let shift = ks.modifiers.shift;
-        let key = ks.key.as_str();
+        let key_lower = ks.key.to_ascii_lowercase();
+        let key = key_lower.as_str();
 
         if self.lsp_completion_open {
             match key {
@@ -928,7 +954,21 @@ impl DroidForgeApp {
                     self.redo_active_tab(cx);
                     return;
                 }
+                "up" => {
+                    self.scroll_editor(-2, cx);
+                    return;
+                }
+                "down" => {
+                    self.scroll_editor(2, cx);
+                    return;
+                }
+                "s" if shift => {
+                    cx.stop_propagation();
+                    self.save_active_tab_as_dialog(cx);
+                    return;
+                }
                 "s" => {
+                    cx.stop_propagation();
                     self.save_active_tab(cx);
                     return;
                 }
@@ -974,6 +1014,16 @@ impl DroidForgeApp {
             "right" => tab.move_right(shift),
             "up" => tab.move_up(shift),
             "down" => tab.move_down(shift),
+            "pageup" => {
+                for _ in 0..24 {
+                    tab.move_up(shift);
+                }
+            }
+            "pagedown" => {
+                for _ in 0..24 {
+                    tab.move_down(shift);
+                }
+            }
             "home" => tab.move_home(shift),
             "end" => tab.move_end(shift),
             "backspace" => {
@@ -1009,8 +1059,136 @@ impl DroidForgeApp {
                     self.request_lsp_signature_help(cx);
                 }
             }
+            cx.stop_propagation();
             cx.notify();
         }
+        if matches!(
+            key,
+            "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "enter" | "left" | "right"
+        ) {
+            self.ensure_editor_cursor_visible();
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    pub fn max_editor_scroll(total_lines: usize) -> usize {
+        // Keep trailing context lines visible when scrolling to the bottom of a file.
+        total_lines.saturating_sub(12)
+    }
+
+    pub fn ensure_editor_cursor_visible(&mut self) {
+        let Some(tab) = self.editor.active_tab() else {
+            return;
+        };
+        let (cur_ln, _) = tab.cursor_line_col();
+        let zero_ln = cur_ln.saturating_sub(1);
+        let visible_rows = 34usize;
+        if zero_ln < self.editor_scroll_line {
+            self.editor_scroll_line = zero_ln;
+        } else if zero_ln >= self.editor_scroll_line + visible_rows {
+            self.editor_scroll_line = zero_ln.saturating_sub(visible_rows - 1);
+        }
+    }
+
+    pub fn handle_editor_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(tab) = self.editor.active_tab() else {
+            return;
+        };
+        let max_scroll = Self::max_editor_scroll(tab.line_count());
+        let line_step_px = (self.settings.editor_font_size as f32 * 1.45).max(16.0);
+        let delta_lines = match event.delta {
+            ScrollDelta::Lines(pt) => -pt.y * 3.0,
+            ScrollDelta::Pixels(pt) => -f32::from(pt.y) / line_step_px,
+        };
+        if delta_lines.abs() < f32::EPSILON {
+            return;
+        }
+        self.editor_scroll_accum_y += delta_lines;
+        let whole_lines = self.editor_scroll_accum_y.trunc() as isize;
+        if whole_lines != 0 {
+            self.editor_scroll_accum_y -= whole_lines as f32;
+            let next = (self.editor_scroll_line as isize + whole_lines)
+                .clamp(0, max_scroll as isize) as usize;
+            if next != self.editor_scroll_line {
+                self.editor_scroll_line = next;
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn click_editor_line(
+        &mut self,
+        line_zero: usize,
+        col_zero: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_form_field = None;
+        window.focus(&self.editor_focus_handle, cx);
+        if let Some(tab) = self.editor.active_tab_mut() {
+            tab.set_cursor_line_col(line_zero, col_zero);
+        }
+        cx.notify();
+    }
+
+    pub fn cycle_editor_tab(&mut self, reverse: bool, cx: &mut Context<Self>) {
+        let len = self.editor.tabs.len();
+        if len <= 1 {
+            return;
+        }
+        let cur = self.editor.active_index.unwrap_or(0);
+        let next = if reverse {
+            (cur + len - 1) % len
+        } else {
+            (cur + 1) % len
+        };
+        self.editor.active_index = Some(next);
+        self.editor_scroll_line = 0;
+        cx.notify();
+    }
+
+    pub fn toggle_editor_find(&mut self, cx: &mut Context<Self>) {
+        self.editor_find_open = !self.editor_find_open;
+        if self.editor_find_open {
+            self.active_form_field = Some(FormField::EditorFind);
+        } else if self.active_form_field == Some(FormField::EditorFind) {
+            self.active_form_field = None;
+        }
+        cx.notify();
+    }
+
+    pub fn find_in_editor_next(&mut self, reverse: bool, cx: &mut Context<Self>) {
+        let query = self.editor_find_query.clone();
+        if query.is_empty() {
+            return;
+        }
+        let Some(tab) = self.editor.active_tab_mut() else {
+            return;
+        };
+        let matches = tab.find_all(&query);
+        if matches.is_empty() {
+            self.status_message = format!("No matches for '{query}'");
+            cx.notify();
+            return;
+        }
+        let len = matches.len();
+        self.editor_find_match_idx = if reverse {
+            (self.editor_find_match_idx + len - 1) % len
+        } else {
+            self.editor_find_match_idx % len
+        };
+        let m = &matches[self.editor_find_match_idx];
+        tab.cursor = m.end;
+        tab.selection_anchor = Some(m.start);
+        let next_idx = (self.editor_find_match_idx + 1) % len;
+        let display_n = self.editor_find_match_idx + 1;
+        if !reverse {
+            self.editor_find_match_idx = next_idx;
+        }
+        self.ensure_editor_cursor_visible();
+        self.status_message = format!("Match {display_n} of {len} for '{query}'");
+        cx.notify();
     }
 
     pub fn close_editor_tab(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1130,6 +1308,7 @@ impl DroidForgeApp {
     pub fn select_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let changed = self.selected_project_id != Some(id);
         self.selected_project_id = Some(id);
+        self.explorer_filter.clear();
         self.refresh_project_files();
         if changed {
             self.lsp_diagnostics.clear();
@@ -1150,7 +1329,7 @@ impl DroidForgeApp {
 
     pub fn refresh_project_files(&mut self) {
         if let Some(root) = self.active_project().map(|p| p.root_path.clone()) {
-            self.project_files = crate::editor::list_project_files(&root, 200);
+            self.project_files = crate::editor::list_project_files(&root, 600);
         } else {
             self.project_files.clear();
         }
@@ -1184,6 +1363,17 @@ impl DroidForgeApp {
             }
         }
         cx.notify();
+    }
+
+    pub fn open_project_file_in_window(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_form_field = None;
+        self.open_project_file(path, cx);
+        window.focus(&self.editor_focus_handle, cx);
     }
 
     pub fn save_active_tab_as_dialog(&mut self, cx: &mut Context<Self>) {
@@ -1224,7 +1414,7 @@ impl DroidForgeApp {
         let max_scroll = self
             .editor
             .active_tab()
-            .map(|t| t.line_count().saturating_sub(1))
+            .map(|t| Self::max_editor_scroll(t.line_count()))
             .unwrap_or(0);
         let next = (self.editor_scroll_line as isize + delta).clamp(0, max_scroll as isize);
         self.editor_scroll_line = next as usize;
@@ -1551,16 +1741,71 @@ impl DroidForgeApp {
             FormField::NewProjectParentDir => Some(&mut self.new_proj_parent_dir),
             FormField::CommandPaletteSearch => Some(&mut self.palette_query),
             FormField::KotlinLspPath => Some(&mut self.kotlin_lsp_path_input),
+            FormField::ExplorerFilter => Some(&mut self.explorer_filter),
+            FormField::EditorFind => Some(&mut self.editor_find_query),
         }
     }
 
     pub fn handle_form_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         let cmd = ks.modifiers.control || ks.modifiers.platform;
-        let key = ks.key.as_str();
+        let shift = ks.modifiers.shift;
+        let key_lower = ks.key.to_ascii_lowercase();
+        let key = key_lower.as_str();
 
-        if cmd && key == "k" {
-            self.toggle_command_palette(cx);
+        if cmd {
+            match key {
+                "k" => {
+                    self.toggle_command_palette(cx);
+                    return;
+                }
+                "s" if shift => {
+                    if self.active_section == NavSection::Inspector {
+                        self.save_active_tab_as_dialog(cx);
+                    }
+                    return;
+                }
+                "s" => {
+                    self.save_active_tab(cx);
+                    return;
+                }
+                "w" if self.active_section == NavSection::Inspector => {
+                    if let Some(idx) = self.editor.active_index {
+                        self.close_editor_tab(idx, cx);
+                    }
+                    return;
+                }
+                "tab" if self.active_section == NavSection::Inspector => {
+                    self.cycle_editor_tab(shift, cx);
+                    return;
+                }
+                "f" if self.active_section == NavSection::Inspector => {
+                    self.editor_find_open = true;
+                    self.active_form_field = Some(FormField::EditorFind);
+                    cx.notify();
+                    return;
+                }
+                "b" if shift => {
+                    self.start_build(cx);
+                    return;
+                }
+                "b" => {
+                    self.toggle_left_explorer(cx);
+                    return;
+                }
+                "j" => {
+                    self.toggle_output_panel(cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if key == "escape" && (self.editor_find_open || self.show_command_palette) {
+            self.editor_find_open = false;
+            self.show_command_palette = false;
+            self.active_form_field = None;
+            cx.notify();
             return;
         }
 
@@ -1603,6 +1848,8 @@ impl DroidForgeApp {
                         FormField::NewProjectParentDir => self.new_proj_parent_dir.clone(),
                         FormField::CommandPaletteSearch => self.palette_query.clone(),
                         FormField::KotlinLspPath => self.kotlin_lsp_path_input.clone(),
+                        FormField::ExplorerFilter => self.explorer_filter.clone(),
+                        FormField::EditorFind => self.editor_find_query.clone(),
                     };
                     if !text.is_empty() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -1647,9 +1894,14 @@ impl DroidForgeApp {
                 | FormField::NewProjectParentDir => {
                     self.create_new_project(cx);
                 }
-                FormField::WelcomeProjectSearch | FormField::AiModelFilter => {
+                FormField::WelcomeProjectSearch
+                | FormField::AiModelFilter
+                | FormField::ExplorerFilter => {
                     self.active_form_field = None;
                     cx.notify();
+                }
+                FormField::EditorFind => {
+                    self.find_in_editor_next(false, cx);
                 }
                 FormField::CommandPaletteSearch => {
                     let q = self.palette_query.trim().to_lowercase();

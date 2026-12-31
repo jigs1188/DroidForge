@@ -1240,6 +1240,7 @@ dependencies = [
  "chrono",
  "droidforge-domain",
  "droidforge-process",
+ "droidforge-projects",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

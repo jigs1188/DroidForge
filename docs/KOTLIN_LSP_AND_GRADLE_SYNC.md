@@ -40,7 +40,7 @@ Evaluated against JetBrains' official repository (<https://github.com/Kotlin/kot
 Verification distinguishes **deterministic mock/unit tests** from **real-project and live-LSP checks**:
 
 ### Verified Locally with Mock / Unit Tests (Windows 11 x64)
-- **`cargo fmt --all -- --check`**, **`cargo clippy --workspace --all-targets -- -D warnings`**, and **`cargo test --workspace`** (**60/60 unit tests passing** across all 15 crates, zero failures, zero `unsafe` blocks).
+- **`cargo fmt --all -- --check`**, **`cargo clippy --workspace --all-targets -- -D warnings`**, and **`cargo test --workspace`** (**63/63 unit tests passing** across all 15 crates, zero failures, zero `unsafe` blocks).
 - **LSP JSON-RPC (`crates/droidforge-lsp`)**: `Content-Length` stdio framing, POSIX/Windows `file://` URI encoding, UTF-8 ↔ UTF-16 offset conversion, and full in-process mock server (`tokio::io::duplex`) covering `initialize`, `didOpen` + `publishDiagnostics`, `completion`, `signatureHelp`, `hover`, `definition`, `references`, `codeAction` (`source.organizeImports`), `semanticTokens/full`, `didChange`, `didSave`, `didClose`, `shutdown`, `exit`, crash/disconnect detection (`connected` state check), cancellation, and missing binary handling.
 - **Gradle Sync & Module Inspection (`crates/droidforge-projects`, `crates/droidforge-core`)**: Kotlin DSL, Groovy DSL, nested multi-module (`:mobile:app`), version catalogs, wrapper missing failure emission, discovered app-module dependency resolution, LSP workspace-refresh error preservation, and clean sync cancellation.
 - **Gradle Daemon Management (`crates/droidforge-build`, `crates/droidforge-core`)**: Mock-process tests covering Windows `gradlew.bat --stop`, Unix `gradlew --stop`, `--stop` argument + working directory assertions, missing wrapper handling, non-zero exit failures, duplicate stop-request rejection, and active-build protection.
@@ -51,6 +51,8 @@ Verification distinguishes **deterministic mock/unit tests** from **real-project
   - Opened live in DroidForge UI: verified `MainActivity.kt` syntax highlighting, IntelliSense bar, Settings General controls, Build Manager `Stop Daemons` disabled state when no root wrapper exists, and `Sync Project with Gradle` accurately reporting `Sync failed` (`Gradle Wrapper missing`) instead of silently succeeding.
 - **Real Gradle Wrapper Daemon Stop**:
   - Verified `gradlew.bat --stop` (Gradle `8.10.2`) against a wrapper-equipped local Android project cleanly terminating a live background daemon (`1 Daemon stopped`, exit `0`).
+- **Real Android Capacitor Monorepo (`Whisper Notes`, AGP `8.7.2`, Gradle `8.11.1`, `:app` + auto-selected Android Studio JBR 21)**:
+  - Verified automatic monorepo Android root resolution (`client/android`), live Gradle Sync (`Synced`, `:app` dependency resolution), Explorer filtering/scrolling, and clean Java/JS syntax badge display inside the live GPUI interface.
 
 ### Blocked by Missing Prerequisite / Remaining Limitations
 - **Real JetBrains `kotlin-lsp` Integration Tests (`Blocked by missing prerequisite`)**: `kotlin-lsp` / `intellij-server` is not installed on the validation machine (DroidForge does not bundle JetBrains' proprietary binaries). Live end-to-end completion, hover, diagnostics, go-to-definition, references, organize imports, and semantic tokens against the real server remain unverified until the user installs `kotlin-lsp`.

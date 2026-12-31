@@ -23,7 +23,7 @@ pub fn render(
         .rev()
         .filter(|e| e.level >= app.logcat_min_level)
         .filter(|e| !app.logcat_only_crashes || e.is_crash || e.is_anr)
-        .take(40)
+        .take(200)
         .cloned()
         .collect();
     visible.reverse();
@@ -205,6 +205,7 @@ pub fn render(
         )
         .child(
             div()
+                .id("logcat-scroll")
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
@@ -217,7 +218,7 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .overflow_hidden()
+                .overflow_y_scroll()
                 .children(if visible.is_empty() {
                     vec![
                         div()

@@ -33,6 +33,7 @@ use droidforge_process::{
 };
 use droidforge_projects::{
     ProjectManager, find_gradle_wrapper, find_module_build_file, inspect_gradle_project,
+    resolve_gradle_root,
 };
 use droidforge_sdk::SdkManager;
 use droidforge_streaming::{ScrcpyManager, ScreenStreamer, discover_scrcpy_executable};
@@ -1087,8 +1088,22 @@ impl AppCore {
             }
         });
 
+        let gradle_root = resolve_gradle_root(&project.root_path);
+        let mut effective_project = project.clone();
+        if effective_project.gradle_wrapper_path.is_none() {
+            effective_project.gradle_wrapper_path = find_gradle_wrapper(&gradle_root);
+        }
+        let java_home =
+            resolve_gradle_java_home(&gradle_root, self.settings.jdk_path_override.as_deref());
         let result = build_engine
-            .run_task(&project, &task_name, target, stream_tx, cancel)
+            .run_task_with_java_home(
+                &effective_project,
+                &task_name,
+                target,
+                java_home.as_deref(),
+                stream_tx,
+                cancel,
+            )
             .await;
         let _ = stream_forward.await;
         self.active_build_cancel = None;
@@ -2169,7 +2184,8 @@ impl AppCore {
             return;
         };
 
-        let resolved_wrapper = find_gradle_wrapper(&project.root_path)
+        let gradle_root = resolve_gradle_root(&project.root_path);
+        let resolved_wrapper = find_gradle_wrapper(&gradle_root)
             .or_else(|| project.gradle_wrapper_path.clone().filter(|p| p.is_file()));
         let Some(wrapper) = resolved_wrapper else {
             self.daemon_stop_in_progress.store(false, Ordering::Release);
@@ -2336,6 +2352,7 @@ impl AppCore {
         status.message = "Triggering Kotlin LSP workspace refresh...".to_string();
         self.emit_gradle_sync(status.clone()).await;
 
+        let gradle_root = resolve_gradle_root(&project.root_path);
         let mut lsp_refresh_failed = false;
         if let Some(lsp) = &self.active_lsp {
             let mut watched = Vec::new();
@@ -2352,7 +2369,7 @@ impl AppCore {
                 watched.push(w.clone());
             }
             for module in &inspection.modules {
-                if let Some(mod_build) = find_module_build_file(&project.root_path, module)
+                if let Some(mod_build) = find_module_build_file(&gradle_root, module)
                     && !watched.contains(&mod_build)
                 {
                     watched.push(mod_build);
@@ -2401,7 +2418,8 @@ impl AppCore {
         }
 
         // Validate Gradle Wrapper before running dependency resolution.
-        let resolved_wrapper = find_gradle_wrapper(&project.root_path)
+        let gradle_root = resolve_gradle_root(&project.root_path);
+        let resolved_wrapper = find_gradle_wrapper(&gradle_root)
             .or_else(|| project.gradle_wrapper_path.clone().filter(|p| p.is_file()));
         let Some(wrapper) = resolved_wrapper.filter(|_| inspection.has_wrapper) else {
             status.phase = GradleSyncPhase::Failed;
@@ -2468,13 +2486,18 @@ impl AppCore {
         self.emit_gradle_sync(status.clone()).await;
 
         let dep_task = format!("{app_mod}:dependencies");
-        let spec = ProcessSpec::new(wrapper)
-            .working_dir(&project.root_path)
+        let mut spec = ProcessSpec::new(wrapper)
+            .working_dir(&gradle_root)
             .arg(dep_task)
             .arg("--configuration")
             .arg("debugCompileClasspath")
             .arg("--console=plain")
             .timeout(Some(Duration::from_secs(180)));
+        if let Some(jdk) =
+            resolve_gradle_java_home(&gradle_root, self.settings.jdk_path_override.as_deref())
+        {
+            spec = spec.env("JAVA_HOME", jdk.display().to_string());
+        }
 
         let runner = Arc::clone(&self.process_runner);
         let evt_tx = self.evt_tx.clone();
@@ -2555,6 +2578,37 @@ impl AppCore {
                 .await;
         });
     }
+}
+
+fn resolve_gradle_java_home(
+    gradle_root: &std::path::Path,
+    override_jdk: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    if let Some(jdk) = override_jdk
+        && jdk.is_dir()
+    {
+        return Some(jdk.to_path_buf());
+    }
+    let needs_jdk21 = gradle_root.join("capacitor.settings.gradle").is_file();
+    if needs_jdk21 {
+        let env_is_older = std::env::var_os("JAVA_HOME")
+            .map(|v| v.to_string_lossy().to_lowercase())
+            .is_some_and(|s| s.contains("jdk-17") || s.contains("jdk-11") || s.contains("1.8"));
+        if env_is_older || std::env::var_os("JAVA_HOME").is_none() {
+            for cand in [
+                r"D:\Program Files (x86)\Android\jbr",
+                r"C:\Program Files\Android\Android Studio\jbr",
+                r"C:\Program Files\Eclipse Adoptium\jdk-21",
+                "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+            ] {
+                let p = PathBuf::from(cand);
+                if p.is_dir() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn is_valid_gradle_module_path(module: &str) -> bool {

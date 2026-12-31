@@ -38,6 +38,37 @@ pub fn find_gradle_wrapper(root: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// Resolve the effective Gradle root directory for a project.
+///
+/// If `root` itself is not a Gradle root, checks standard monorepo Android subdirs
+/// (such as `android/`, `client/android/`, `mobile/android/`) for Capacitor, React Native,
+/// or multi-platform workspaces.
+pub fn resolve_gradle_root(root: &Path) -> PathBuf {
+    let is_gradle_dir = |dir: &Path| {
+        dir.join("settings.gradle").is_file()
+            || dir.join("settings.gradle.kts").is_file()
+            || find_gradle_wrapper(dir).is_some()
+            || dir.join("app/src/main/AndroidManifest.xml").is_file()
+    };
+    if is_gradle_dir(root) {
+        return root.to_path_buf();
+    }
+    for sub in [
+        "android",
+        "client/android",
+        "mobile/android",
+        "app/android",
+        "apps/mobile/android",
+        "packages/mobile/android",
+    ] {
+        let cand = root.join(sub);
+        if cand.is_dir() && is_gradle_dir(&cand) {
+            return cand;
+        }
+    }
+    root.to_path_buf()
+}
+
 /// Inspect a directory and parse its Android Gradle configuration.
 pub fn inspect_project(root: &Path) -> Result<Project, ProjectError> {
     if !root.exists() {
@@ -52,19 +83,23 @@ pub fn inspect_project(root: &Path) -> Result<Project, ProjectError> {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "AndroidProject".to_string());
 
-    let gradle_wrapper_path = find_gradle_wrapper(root);
-    let has_settings =
-        root.join("settings.gradle").is_file() || root.join("settings.gradle.kts").is_file();
-    let has_build_file =
-        root.join("build.gradle").is_file() || root.join("build.gradle.kts").is_file();
-    let has_manifest = root.join("app/src/main/AndroidManifest.xml").is_file()
-        || root.join("src/main/AndroidManifest.xml").is_file();
+    let gradle_root = resolve_gradle_root(root);
+    let gradle_wrapper_path = find_gradle_wrapper(&gradle_root);
+    let has_settings = gradle_root.join("settings.gradle").is_file()
+        || gradle_root.join("settings.gradle.kts").is_file();
+    let has_build_file = gradle_root.join("build.gradle").is_file()
+        || gradle_root.join("build.gradle.kts").is_file();
+    let has_manifest = gradle_root
+        .join("app/src/main/AndroidManifest.xml")
+        .is_file()
+        || gradle_root.join("src/main/AndroidManifest.xml").is_file();
 
-    let is_android_project = has_manifest || (has_settings && has_build_file);
-    let language = detect_language(root);
-    let modules = parse_settings_modules(root);
-    let android_app_modules = find_android_app_modules(root, &modules);
-    let gradle_meta = parse_app_build_config_for_modules(root, &android_app_modules);
+    let modules = parse_settings_modules(&gradle_root);
+    let android_app_modules = find_android_app_modules(&gradle_root, &modules);
+    let is_android_project =
+        has_manifest || (has_settings && (has_build_file || !android_app_modules.is_empty()));
+    let language = detect_language(&gradle_root);
+    let gradle_meta = parse_app_build_config_for_modules(&gradle_root, &android_app_modules);
 
     Ok(Project {
         id: Uuid::new_v4(),
@@ -456,6 +491,9 @@ pub fn inspect_gradle_project(root: &Path) -> Result<GradleProjectInspection, Pr
     if !root.is_dir() {
         return Err(ProjectError::NotDirectory(root.to_path_buf()));
     }
+
+    let gradle_root = resolve_gradle_root(root);
+    let root = gradle_root.as_path();
 
     let settings_file = ["settings.gradle.kts", "settings.gradle"]
         .into_iter()
@@ -884,6 +922,39 @@ mod tests {
         assert_eq!(insp.agp_version.as_deref(), Some("8.7.2"));
         assert_eq!(insp.kotlin_version.as_deref(), Some("2.0.21"));
         assert!(!insp.has_wrapper);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolves_nested_capacitor_android_monorepo_root() {
+        let tmp = std::env::temp_dir().join(format!("droidforge_monorepo_{}", Uuid::new_v4()));
+        let android_dir = tmp.join("client/android");
+        std::fs::create_dir_all(android_dir.join("app/src/main/java/app/demo")).expect("mkdirs");
+        std::fs::write(android_dir.join("settings.gradle"), "include ':app'\n").expect("settings");
+        std::fs::write(android_dir.join("build.gradle"), "buildscript {}\n").expect("root build");
+        std::fs::write(android_dir.join("gradlew.bat"), "@echo off\r\n").expect("gradlew");
+        std::fs::write(android_dir.join("gradlew"), "#!/bin/sh\n").expect("gradlew sh");
+        std::fs::write(
+            android_dir.join("app/build.gradle"),
+            "apply plugin: 'com.android.application'\nandroid {\n  namespace \"app.whispernote.notes\"\n  compileSdk 35\n  defaultConfig {\n    applicationId \"app.whispernote.notes\"\n  }\n}\n",
+        )
+        .expect("app build");
+        std::fs::write(
+            android_dir.join("app/src/main/java/app/demo/MainActivity.java"),
+            "public class MainActivity {}\n",
+        )
+        .expect("java");
+
+        assert_eq!(resolve_gradle_root(&tmp), android_dir);
+        let proj = inspect_project(&tmp).expect("inspect monorepo");
+        assert!(proj.is_android_project);
+        assert_eq!(proj.root_path, tmp);
+        assert!(proj.gradle_wrapper_path.is_some());
+        assert_eq!(
+            proj.application_id.as_deref(),
+            Some("app.whispernote.notes")
+        );
+        assert_eq!(proj.language, ProjectLanguage::Java);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

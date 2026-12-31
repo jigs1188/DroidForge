@@ -11,6 +11,7 @@ use droidforge_domain::{
     BuildDiagnostic, BuildRecord, BuildStatus, BuildTarget, DiagnosticSeverity, Project,
 };
 use droidforge_process::{ProcessError, ProcessRunner, ProcessSpec, ProcessStreamLine};
+use droidforge_projects::resolve_gradle_root;
 use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -46,6 +47,20 @@ pub trait BuildEngine: Send + Sync + std::fmt::Debug {
         cancel: CancellationToken,
     ) -> Result<BuildRecord, BuildError>;
 
+    async fn run_task_with_java_home(
+        &self,
+        project: &Project,
+        task: &str,
+        target: BuildTarget,
+        java_home: Option<&Path>,
+        stream_tx: mpsc::Sender<ProcessStreamLine>,
+        cancel: CancellationToken,
+    ) -> Result<BuildRecord, BuildError> {
+        let _ = java_home;
+        self.run_task(project, task, target, stream_tx, cancel)
+            .await
+    }
+
     async fn stop_daemons(
         &self,
         project: &Project,
@@ -75,7 +90,23 @@ impl BuildEngine for GradleBuildEngine {
         stream_tx: mpsc::Sender<ProcessStreamLine>,
         cancel: CancellationToken,
     ) -> Result<BuildRecord, BuildError> {
-        let spec = plan_gradle_task(project, task)?;
+        self.run_task_with_java_home(project, task, target, None, stream_tx, cancel)
+            .await
+    }
+
+    async fn run_task_with_java_home(
+        &self,
+        project: &Project,
+        task: &str,
+        target: BuildTarget,
+        java_home: Option<&Path>,
+        stream_tx: mpsc::Sender<ProcessStreamLine>,
+        cancel: CancellationToken,
+    ) -> Result<BuildRecord, BuildError> {
+        let mut spec = plan_gradle_task(project, task)?;
+        if let Some(jdk) = java_home {
+            spec = spec.env("JAVA_HOME", jdk.display().to_string());
+        }
         let started_at = Utc::now();
         let timer = Instant::now();
         let id = Uuid::new_v4();
@@ -170,19 +201,6 @@ impl BuildEngine for GradleBuildEngine {
     }
 }
 
-/// Plan the explicit `ProcessSpec` for invoking `<wrapper> --stop` in the project root.
-pub fn plan_stop_gradle_daemons(project: &Project) -> Result<ProcessSpec, BuildError> {
-    let wrapper = project
-        .gradle_wrapper_path
-        .as_ref()
-        .ok_or_else(|| BuildError::MissingGradleWrapper(project.name.clone()))?;
-
-    Ok(ProcessSpec::new(wrapper)
-        .working_dir(&project.root_path)
-        .arg("--stop")
-        .timeout(Some(std::time::Duration::from_secs(30))))
-}
-
 /// Plan the explicit `ProcessSpec` for invoking a Gradle Wrapper task.
 pub fn plan_gradle_task(project: &Project, task: &str) -> Result<ProcessSpec, BuildError> {
     let trimmed = task.trim();
@@ -193,16 +211,31 @@ pub fn plan_gradle_task(project: &Project, task: &str) -> Result<ProcessSpec, Bu
         return Err(BuildError::InvalidTask(trimmed.to_string()));
     }
 
+    let gradle_root = resolve_gradle_root(&project.root_path);
     let wrapper = project
         .gradle_wrapper_path
         .as_ref()
         .ok_or_else(|| BuildError::MissingGradleWrapper(project.name.clone()))?;
 
     Ok(ProcessSpec::new(wrapper)
-        .working_dir(&project.root_path)
+        .working_dir(gradle_root)
         .arg(trimmed)
         .arg("--console=plain")
         .timeout(None))
+}
+
+/// Plan the explicit `ProcessSpec` for invoking `<wrapper> --stop` in the Gradle root.
+pub fn plan_stop_gradle_daemons(project: &Project) -> Result<ProcessSpec, BuildError> {
+    let gradle_root = resolve_gradle_root(&project.root_path);
+    let wrapper = project
+        .gradle_wrapper_path
+        .as_ref()
+        .ok_or_else(|| BuildError::MissingGradleWrapper(project.name.clone()))?;
+
+    Ok(ProcessSpec::new(wrapper)
+        .working_dir(gradle_root)
+        .arg("--stop")
+        .timeout(Some(std::time::Duration::from_secs(30))))
 }
 
 /// Parse Kotlin (`e: file:///...`) and Java (`File.java:42: error: ...`) compiler diagnostics.
@@ -273,11 +306,14 @@ fn split_file_line(loc: &str) -> (Option<String>, Option<u32>) {
 
 /// Discover the newest generated APK or AAB matching `target`.
 pub fn discover_artifact(project_root: &Path, target: BuildTarget) -> Option<PathBuf> {
-    let (search_dir, ext) = match target {
-        BuildTarget::DebugApk => (project_root.join("app/build/outputs/apk/debug"), "apk"),
-        BuildTarget::ReleaseApk => (project_root.join("app/build/outputs/apk/release"), "apk"),
-        BuildTarget::ReleaseAab => (project_root.join("app/build/outputs/bundle/release"), "aab"),
+    let gradle_root = resolve_gradle_root(project_root);
+    let subdir = match target {
+        BuildTarget::DebugApk => ("app/build/outputs/apk/debug", "apk"),
+        BuildTarget::ReleaseApk => ("app/build/outputs/apk/release", "apk"),
+        BuildTarget::ReleaseAab => ("app/build/outputs/bundle/release", "aab"),
     };
+    let search_dir = gradle_root.join(subdir.0);
+    let ext = subdir.1;
 
     let entries = std::fs::read_dir(search_dir).ok()?;
     let mut matches: Vec<PathBuf> = entries

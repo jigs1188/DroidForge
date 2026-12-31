@@ -13,6 +13,7 @@ async-trait.workspace = true
 chrono.workspace = true
 droidforge-domain.workspace = true
 droidforge-process.workspace = true
+droidforge-projects.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

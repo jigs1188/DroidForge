@@ -821,82 +821,154 @@ fn render_project_explorer(
         )
         .child(
             div()
+                .px_2()
+                .py_1p5()
+                .flex_none()
+                .border_b_1()
+                .border_color(p.border_subtle)
+                .child(studio_input_box(
+                    "exp-filter-input",
+                    &app.explorer_filter,
+                    "Filter files (e.g. Main, .jsx, gradle)...",
+                    app.active_form_field == Some(FormField::ExplorerFilter),
+                    p,
+                    cx,
+                    FormField::ExplorerFilter,
+                )),
+        )
+        .child(
+            div()
+                .id("explorer-scroll")
                 .flex_1()
                 .min_h_0()
                 .p_1p5()
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .overflow_hidden()
-                .children(if app.project_files.is_empty() {
-                    vec![
-                        empty_hint(
-                            "No project loaded. Open a Gradle directory or create one from Welcome.",
-                            p,
-                        )
-                        .into_any_element(),
-                    ]
-                } else {
-                    app.project_files
+                .overflow_y_scroll()
+                .children({
+                    let filter_q = app.explorer_filter.trim().to_lowercase();
+                    let filtered: Vec<_> = app
+                        .project_files
                         .iter()
-                        .take(50)
-                        .enumerate()
-                        .map(|(i, path)| {
-                            let (badge, badge_color) = file_type_badge(path, p);
-                            let rel = project_root
-                                .as_ref()
-                                .and_then(|r| path.strip_prefix(r).ok())
-                                .unwrap_or(path.as_path())
-                                .to_string_lossy()
-                                .to_string();
-                            let path_owned = path.clone();
-                            let is_open = app
-                                .editor
-                                .active_tab()
-                                .map(|t| t.path == *path)
-                                .unwrap_or(false);
-                            div()
-                                .id(SharedString::from(format!("sb-file-{i}")))
-                                .px_2()
-                                .py_1()
-                                .rounded(px(4.0))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1p5()
-                                .bg(if is_open { p.bg_active } else { p.bg_sidebar })
-                                .hover(move |s| {
-                                    s.bg(if is_open { p.bg_active } else { p.bg_hover })
-                                })
-                                .text_xs()
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_project_file(path_owned.clone(), cx);
-                                }))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .font_family(font::MONO)
-                                        .text_size(px(10.0))
-                                        .text_color(badge_color)
-                                        .child(badge),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .font_family(font::MONO)
-                                        .text_size(px(11.0))
-                                        .text_color(if is_open {
-                                            p.text_primary
-                                        } else {
-                                            p.text_secondary
-                                        })
-                                        .child(rel),
-                                )
-                                .into_any_element()
+                        .filter(|path| {
+                            if filter_q.is_empty() {
+                                return true;
+                            }
+                            path.to_string_lossy().to_lowercase().contains(&filter_q)
                         })
-                        .collect()
+                        .take(500)
+                        .collect();
+                    if filtered.is_empty() {
+                        vec![
+                            empty_hint(
+                                if app.project_files.is_empty() {
+                                    "No project loaded. Open a Gradle directory or create one from Welcome."
+                                } else {
+                                    "No files match current filter."
+                                },
+                                p,
+                            )
+                            .into_any_element(),
+                        ]
+                    } else {
+                        filtered
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, path)| {
+                                let (badge, badge_color) = file_type_badge(path, p);
+                                let rel = project_root
+                                    .as_ref()
+                                    .and_then(|r| path.strip_prefix(r).ok())
+                                    .unwrap_or(path.as_path());
+                                let file_name = rel
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| rel.to_string_lossy().to_string());
+                                let short_dir = rel
+                                    .parent()
+                                    .and_then(|d| d.file_name())
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_default();
+                                let path_owned = path.clone();
+                                let is_open = app
+                                    .editor
+                                    .active_tab()
+                                    .map(|t| t.path == *path)
+                                    .unwrap_or(false);
+                                div()
+                                    .id(SharedString::from(format!("sb-file-{i}")))
+                                    .h(px(26.0))
+                                    .px_2()
+                                    .flex_none()
+                                    .rounded(px(4.0))
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .bg(if is_open { p.bg_active } else { p.bg_sidebar })
+                                    .hover(move |s| {
+                                        s.bg(if is_open { p.bg_active } else { p.bg_hover })
+                                    })
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_project_file_in_window(
+                                            path_owned.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .w(px(20.0))
+                                                    .flex_none()
+                                                    .font_family(font::MONO)
+                                                    .text_size(px(9.5))
+                                                    .text_color(badge_color)
+                                                    .child(badge),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .font_family(font::MONO)
+                                                    .text_size(px(11.0))
+                                                    .text_color(if is_open {
+                                                        p.text_primary
+                                                    } else {
+                                                        p.text_secondary
+                                                    })
+                                                    .child(file_name),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .max_w(px(72.0))
+                                            .flex_none()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .font_family(font::MONO)
+                                            .text_size(px(9.5))
+                                            .text_color(p.text_muted)
+                                            .child(short_dir),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect()
+                    }
                 }),
         )
 }
@@ -1008,13 +1080,14 @@ fn render_right_panel(
         )
         .child(
             div()
+                .id("right-panel-scroll")
                 .flex_1()
                 .min_h_0()
                 .p_3()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .overflow_hidden()
+                .overflow_y_scroll()
                 .children(match rtab {
                     RightTab::Gradle => vec![
                         div()
@@ -1380,22 +1453,22 @@ fn render_bottom_dock(
     cx: &mut Context<DroidForgeApp>,
 ) -> impl IntoElement {
     let tab = app.bottom_tab;
-    let mut output_lines: Vec<_> = app.output_lines.iter().rev().take(25).cloned().collect();
+    let mut output_lines: Vec<_> = app.output_lines.iter().rev().take(200).cloned().collect();
     output_lines.reverse();
     let mut terminal_lines: Vec<String> = app
         .terminal_output
         .lines()
         .rev()
-        .take(25)
+        .take(200)
         .map(ToString::to_string)
         .collect();
     terminal_lines.reverse();
-    let mut log_lines: Vec<_> = app.logcat_entries.iter().rev().take(25).cloned().collect();
+    let mut log_lines: Vec<_> = app.logcat_entries.iter().rev().take(200).cloned().collect();
     log_lines.reverse();
     let problems = app
         .build_diagnostics
         .iter()
-        .take(25)
+        .take(200)
         .cloned()
         .collect::<Vec<_>>();
     let terminal_active = app.terminal_active;
@@ -1558,6 +1631,7 @@ fn render_bottom_dock(
         )
         .child(
             div()
+                .id("bottom-dock-scroll")
                 .flex_1()
                 .min_h_0()
                 .p_2p5()
@@ -1565,7 +1639,7 @@ fn render_bottom_dock(
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .overflow_hidden()
+                .overflow_y_scroll()
                 .children(match tab {
                     BottomTab::Output | BottomTab::EventLog => output_lines
                         .into_iter()
